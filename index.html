@@ -5237,13 +5237,12 @@
         if (sessionError) {
           console.warn('Supabase session check failed:', sessionError.message);
         } else if (sessionData.session) {
-            const { data, error } = await supabase.auth.getUser();
-            if (error) {
-              console.warn('Supabase user verification failed:', error.message);
-            } else {
-              isSupabaseAdmin = isAllowedAdmin(data.user?.email);
-              if (!isSupabaseAdmin) currentCustomerUser = getCustomerProfile(data.user);
-            }
+          const { data, error } = await supabase.auth.getUser();
+          if (error) {
+            console.warn('Supabase user verification failed:', error.message);
+          } else {
+            isSupabaseAdmin = isAllowedAdmin(data.user?.email);
+            if (!isSupabaseAdmin) currentCustomerUser = getCustomerProfile(data.user);
           }
         }
       }
