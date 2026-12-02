@@ -2026,9 +2026,11 @@
         currentCustomerUser = null;
         customerOrders = [];
         const hydrated = await hydrateFromSupabase();
-        if (!hydrated) throw new Error('Xogta Supabase lama soo akhrin karin.');
-        supabaseSyncReady = true;
-        setSupabaseSyncStatus('connected', 'success');
+        supabaseSyncReady = hydrated;
+        setSupabaseSyncStatus(
+          hydrated ? 'connected' : 'connected, but cloud data could not be loaded',
+          hydrated ? 'success' : 'warning'
+        );
         document.documentElement.classList.add('admin-authenticated');
         document.getElementById('admin-login-gate').classList.add('hidden');
         document.getElementById('admin-view').classList.remove('hidden');
