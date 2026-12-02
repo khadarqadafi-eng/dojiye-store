@@ -1263,6 +1263,16 @@
       .checkout-page h2 { font-size: 26px; }
       .checkout-page .panel,
       .checkout-page .summary-box { padding: 14px; }
+      .checkout-page .field-group input,
+      .checkout-page .field-group select,
+      .checkout-page .field-group textarea {
+        min-height: 44px;
+        font-size: 16px;
+      }
+      .checkout-page .field-group textarea { min-height: 84px; resize: vertical; }
+      .checkout-page button {
+        min-height: 44px;
+      }
     }
     @media (max-width: 540px) {
       .hero-copy { padding: 30px 20px; }
@@ -1708,6 +1718,8 @@
       'Zaad': { label: 'Zaad', account: '0636896908' },
       'M-Pesa': { label: 'M-Pesa', account: '0715335721' }
     };
+    const PAYMENT_METHODS = ['Cash on Delivery', 'E-Birr', 'CBE Bank Transfer', 'Zaad', 'M-Pesa'];
+    const CHECKOUT_DRAFT_KEY = 'dojiye_checkout_draft';
 
     const defaultCategories = [
       { id: 'cat_drinks', name: 'Drinks', image: 'https://images.unsplash.com/photo-1544145945-f90425340c7e?auto=format&fit=crop&w=200&q=80' },
@@ -2065,6 +2077,7 @@
           return;
         }
       }
+      sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
       stopAdminOrderMonitor();
       isSupabaseAdmin = false;
       currentCustomerUser = null;
@@ -2536,6 +2549,28 @@
       showToast('Cart cleared.', 'warning');
     }
 
+    function getCheckoutDraft() {
+      try {
+        const draft = JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY) || '{}');
+        return draft && typeof draft === 'object' ? draft : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function saveCheckoutDraft() {
+      const getValue = id => document.getElementById(id)?.value.trim() || '';
+      sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({
+        name: getValue('customerName'),
+        phone: getValue('customerPhone'),
+        city: getValue('customerCity'),
+        area: getValue('customerArea'),
+        address: getValue('customerAddress'),
+        notes: getValue('customerNotes'),
+        payment: document.getElementById('paymentMethod')?.value || 'Cash on Delivery'
+      }));
+    }
+
     function renderCheckoutPage() {
       const cart = db.get(DB_KEYS.cart, []);
       if (!cart.length) {
@@ -2543,9 +2578,16 @@
         return;
       }
       const settings = getSettings();
-      const profileName = currentCustomerUser?.name || '';
-      const profilePhone = currentCustomerUser?.phone || '';
-      const profileCity = currentCustomerUser?.city || '';
+      const checkoutDraft = getCheckoutDraft();
+      const profileName = currentCustomerUser?.name || checkoutDraft.name || '';
+      const profilePhone = currentCustomerUser?.phone || checkoutDraft.phone || '';
+      const profileCity = currentCustomerUser?.city || checkoutDraft.city || '';
+      const profileArea = checkoutDraft.area || '';
+      const profileAddress = checkoutDraft.address || '';
+      const profileNotes = checkoutDraft.notes || '';
+      const profilePayment = PAYMENT_METHODS.includes(checkoutDraft.payment)
+        ? checkoutDraft.payment
+        : 'Cash on Delivery';
       const subtotal = cart.reduce((sum, item) => sum + Number(item.price) * Number(item.qty), 0);
       const delivery = getDeliveryFee(subtotal, settings);
       const tax = subtotal * (Number(settings.taxRate || 0) / 100);
@@ -2573,16 +2615,12 @@
                   </div>
                   <div class="field-group">
                     <label>Area</label>
-                    <input type="text" id="customerArea" name="address-level3" autocomplete="address-level3" placeholder="Area or neighborhood" />
+                    <input type="text" id="customerArea" name="address-level3" autocomplete="shipping address-level3" maxlength="100" value="${escapeIntegrationValue(profileArea)}" placeholder="Area or neighborhood" />
                   </div>
                   <div class="field-group">
                     <label>Payment Method</label>
                     <select id="paymentMethod">
-                      <option value="Cash on Delivery">Cash on Delivery</option>
-                      <option value="E-Birr">E-Birr</option>
-                      <option value="CBE Bank Transfer">CBE Bank Transfer</option>
-                      <option value="Zaad">Zaad</option>
-                      <option value="M-Pesa">M-Pesa</option>
+                      ${PAYMENT_METHODS.map(method => `<option value="${escapeIntegrationValue(method)}" ${method === profilePayment ? 'selected' : ''}>${escapeIntegrationValue(method)}</option>`).join('')}
                     </select>
                     <small style="color:var(--muted);">Lacag-bixinta waxaa gacanta ku xaqiijinaya maamulka. Kaarka Mastercard weli kuma xidhna payment gateway.</small>
                     <div id="paymentInstructions" class="panel" style="margin-top:12px;" aria-live="polite"></div>
@@ -2590,11 +2628,11 @@
                 </div>
                 <div class="field-group" style="margin-top:16px;">
                   <label>Full Delivery Address</label>
-                  <input type="text" id="customerAddress" name="street-address" autocomplete="street-address" required placeholder="Street, building, district" />
+                  <input type="text" id="customerAddress" name="street-address" autocomplete="shipping street-address" maxlength="300" value="${escapeIntegrationValue(profileAddress)}" required placeholder="Street, building, district" />
                 </div>
                 <div class="field-group" style="margin-top:16px;">
                   <label>Delivery Notes</label>
-                  <textarea id="customerNotes" placeholder="Optional instructions for the driver"></textarea>
+                  <textarea id="customerNotes" maxlength="500" placeholder="Optional instructions for the driver">${escapeIntegrationValue(profileNotes)}</textarea>
                 </div>
                 <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;">
                   <button type="submit" class="btn btn-primary">Place Order</button>
@@ -2627,6 +2665,10 @@
       };
       paymentSelect.addEventListener('change', updatePaymentInstructions);
       updatePaymentInstructions();
+      ['customerName', 'customerPhone', 'customerCity', 'customerArea', 'customerAddress', 'customerNotes'].forEach(id => {
+        document.getElementById(id)?.addEventListener('input', saveCheckoutDraft);
+      });
+      document.getElementById('paymentMethod')?.addEventListener('change', saveCheckoutDraft);
     }
 
     async function handleCheckoutSubmit(event) {
@@ -2637,6 +2679,7 @@
       const area = document.getElementById('customerArea').value.trim();
       const address = document.getElementById('customerAddress').value.trim();
       const paymentMethod = document.getElementById('paymentMethod').value;
+      saveCheckoutDraft();
 
       if (!name || !phone || !city || !address) {
         showToast('Please complete all required checkout fields.', 'warning');
@@ -2958,6 +3001,7 @@
       try {
         const { error } = await supabase.auth.signOut({ scope: 'local' });
         if (error) throw error;
+        sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
       } catch (error) {
         console.error('Customer sign-out failed:', error);
         showToast(`Ka bixitaanku wuu fashilmay: ${error.message}`, 'danger');
