@@ -1461,11 +1461,13 @@
 
     const isAdminApp = window.location.hostname.toLowerCase() === 'dhabar.dojiyestore.com'
       || new URLSearchParams(window.location.search).has('admin');
-    const supabase = supabaseConfig.url && supabaseConfig.anonKey && typeof window.supabase !== 'undefined'
-      ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.anonKey, {
+    const supabaseLibrary = window.supabase;
+    const dojiyeSupabaseClient = supabaseConfig.url && supabaseConfig.anonKey && typeof supabaseLibrary !== 'undefined'
+      ? supabaseLibrary.createClient(supabaseConfig.url, supabaseConfig.anonKey, {
         auth: { storageKey: isAdminApp ? 'dojiye_admin_auth' : 'dojiye_customer_auth' }
       })
       : null;
+    window.supabase = dojiyeSupabaseClient;
     let supabaseSyncReady = false;
     let isSupabaseAdmin = false;
     let currentCustomerUser = null;
