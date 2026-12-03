@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DOJIYE STORE - Official E-Commerce & Admin</title>
+  <title>DOJIYE STORE</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -1301,11 +1301,11 @@
 <body>
   <div id="admin-login-gate" class="admin-login-gate hidden">
     <div class="admin-login-card">
-      <h2>DOJIYE STORE Admin</h2>
+      <h2>DOJIYE STORE</h2>
       <p style="color:var(--muted);margin:8px 0 20px;">Geli email-ka iyo password-ka maamulka.</p>
-      <form onsubmit="authenticateAdmin(event)">
-        <div class="field-group"><label>Email</label><input id="adminLoginEmail" type="email" required autocomplete="username" /></div>
-        <div class="field-group" style="margin-top:14px;"><label>Password</label><input id="adminLoginPassword" type="password" required autocomplete="current-password" /></div>
+      <form onsubmit="authenticateAdmin(event)" autocomplete="off">
+        <div class="field-group"><label>Email</label><input id="adminLoginEmail" name="dojiye-admin-email" type="email" required autocomplete="off" autocapitalize="none" autocorrect="off" enterkeyhint="next" /></div>
+        <div class="field-group" style="margin-top:14px;"><label>Password</label><input id="adminLoginPassword" name="dojiye-admin-password" type="password" required autocomplete="off" enterkeyhint="go" /></div>
         <p id="adminLoginError" style="color:var(--danger);font-size:13px;margin-top:12px;"></p>
         <button class="btn btn-primary" style="width:100%;margin-top:16px;" type="submit">Gali Admin</button>
       </form>
@@ -1405,7 +1405,7 @@
             <span id="supabaseSyncStatus" class="supabase-sync-status" role="status" aria-live="polite">Supabase: checking</span>
             <div class="admin-user">
               <div class="avatar">A</div>
-              <span>Admin User</span>
+              <span>DOJIYE STORE</span>
             </div>
           </div>
         </div>
@@ -2603,19 +2603,19 @@
                 <div class="form-grid">
                   <div class="field-group">
                     <label>Full Name</label>
-                    <input type="text" id="customerName" name="name" autocomplete="shipping name" maxlength="120" value="${escapeIntegrationValue(profileName)}" required placeholder="Enter your full name" />
+                    <input type="text" id="customerName" name="name" autocomplete="shipping name" maxlength="120" value="${escapeIntegrationValue(profileName)}" required autocapitalize="words" enterkeyhint="next" placeholder="Enter your full name" />
                   </div>
                   <div class="field-group">
                     <label>Phone Number</label>
-                    <input type="tel" id="customerPhone" name="tel" autocomplete="shipping tel" inputmode="tel" maxlength="30" value="${escapeIntegrationValue(profilePhone)}" required placeholder="+251 9xx xxx xxx" />
+                    <input type="tel" id="customerPhone" name="tel" autocomplete="shipping tel" inputmode="tel" maxlength="30" value="${escapeIntegrationValue(profilePhone)}" required enterkeyhint="next" placeholder="+251 9xx xxx xxx" />
                   </div>
                   <div class="field-group">
                     <label>City</label>
-                    <input type="text" id="customerCity" name="address-level2" autocomplete="shipping address-level2" maxlength="100" value="${escapeIntegrationValue(profileCity)}" required placeholder="Jigjiga" />
+                    <input type="text" id="customerCity" name="address-level2" autocomplete="shipping address-level2" maxlength="100" value="${escapeIntegrationValue(profileCity)}" required enterkeyhint="next" placeholder="Jigjiga" />
                   </div>
                   <div class="field-group">
                     <label>Area</label>
-                    <input type="text" id="customerArea" name="address-level3" autocomplete="shipping address-level3" maxlength="100" value="${escapeIntegrationValue(profileArea)}" placeholder="Area or neighborhood" />
+                    <input type="text" id="customerArea" name="address-level3" autocomplete="shipping address-level3" maxlength="100" value="${escapeIntegrationValue(profileArea)}" enterkeyhint="next" placeholder="Area or neighborhood" />
                   </div>
                   <div class="field-group">
                     <label>Payment Method</label>
@@ -2628,7 +2628,7 @@
                 </div>
                 <div class="field-group" style="margin-top:16px;">
                   <label>Full Delivery Address</label>
-                  <input type="text" id="customerAddress" name="street-address" autocomplete="shipping street-address" maxlength="300" value="${escapeIntegrationValue(profileAddress)}" required placeholder="Street, building, district" />
+                  <input type="text" id="customerAddress" name="street-address" autocomplete="shipping street-address" maxlength="300" value="${escapeIntegrationValue(profileAddress)}" required enterkeyhint="next" placeholder="Street, building, district" />
                 </div>
                 <div class="field-group" style="margin-top:16px;">
                   <label>Delivery Notes</label>
