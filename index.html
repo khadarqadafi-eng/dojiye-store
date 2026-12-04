@@ -1952,7 +1952,7 @@
           ? `<img src="${settings.logoUrl}" alt="${storeName} logo" />`
           : primaryName.charAt(0).toUpperCase();
       });
-      document.title = `${storeName} - Official E-Commerce & Admin`;
+      document.title = storeName;
       document.querySelector('.system-banner strong').textContent = `${storeName}:`;
       const phone = document.querySelector('.header-phone strong');
       const location = document.querySelector('.header-phone span');
@@ -2577,6 +2577,7 @@
         renderCartPage();
         return;
       }
+      state.currentStorePage = 'checkout';
       const settings = getSettings();
       const checkoutDraft = getCheckoutDraft();
       const profileName = currentCustomerUser?.name || checkoutDraft.name || '';
