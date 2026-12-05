@@ -1304,8 +1304,8 @@
       <h2>DOJIYE STORE</h2>
       <p style="color:var(--muted);margin:8px 0 20px;">Geli email-ka iyo password-ka maamulka.</p>
       <form onsubmit="authenticateAdmin(event)" autocomplete="off">
-        <div class="field-group"><label>Email</label><input id="adminLoginEmail" name="dojiye-admin-email" type="email" required autocomplete="off" autocapitalize="none" autocorrect="off" enterkeyhint="next" /></div>
-        <div class="field-group" style="margin-top:14px;"><label>Password</label><input id="adminLoginPassword" name="dojiye-admin-password" type="password" required autocomplete="off" enterkeyhint="go" /></div>
+        <div class="field-group"><label>Email</label><input id="adminSignInId" name="signin-user-id" type="text" inputmode="email" required pattern="[^@\s]+@[^@\s]+\.[^@\s]+" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" /></div>
+        <div class="field-group" style="margin-top:14px;"><label>Password</label><input id="adminSignInSecret" name="signin-secret" type="password" required autocomplete="new-password" enterkeyhint="go" /></div>
         <p id="adminLoginError" style="color:var(--danger);font-size:13px;margin-top:12px;"></p>
         <button class="btn btn-primary" style="width:100%;margin-top:16px;" type="submit">Gali Admin</button>
       </form>
@@ -2019,8 +2019,8 @@
 
     async function authenticateAdmin(event) {
       event.preventDefault();
-      const email = document.getElementById('adminLoginEmail').value.trim().toLowerCase();
-      const password = document.getElementById('adminLoginPassword').value;
+      const email = document.getElementById('adminSignInId').value.trim().toLowerCase();
+      const password = document.getElementById('adminSignInSecret').value;
       const errorElement = document.getElementById('adminLoginError');
       errorElement.textContent = '';
       if (!supabase) {
