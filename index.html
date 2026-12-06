@@ -1707,6 +1707,7 @@
       city: 'Jigjiga, Ethiopia',
       currency: 'ETB',
       deliveryFee: 50,
+      deliveryZones: [],
       taxRate: 5,
       lowStockThreshold: 5,
       storeDescription: 'Your Family Super Market.',
@@ -2269,7 +2270,51 @@
       `;
     }
 
-    function getDeliveryFee(subtotal, settings) {
+    function getDeliveryZones(settings) {
+      if (!Array.isArray(settings.deliveryZones)) return [];
+      return settings.deliveryZones
+        .filter(zone => zone && typeof zone.city === 'string' && Array.isArray(zone.neighborhoods))
+        .map(zone => ({
+          city: zone.city.trim(),
+          neighborhoods: zone.neighborhoods
+            .filter(neighborhood => neighborhood && typeof neighborhood.name === 'string')
+            .map(neighborhood => ({
+              name: neighborhood.name.trim(),
+              fee: Number(neighborhood.fee),
+              freeDeliveryMinimum: neighborhood.freeDeliveryMinimum === null
+                || neighborhood.freeDeliveryMinimum === ''
+                || neighborhood.freeDeliveryMinimum === undefined
+                ? null
+                : Number(neighborhood.freeDeliveryMinimum)
+            }))
+            .filter(neighborhood => neighborhood.name
+              && Number.isFinite(neighborhood.fee)
+              && neighborhood.fee >= 0
+              && (neighborhood.freeDeliveryMinimum === null
+                || (Number.isFinite(neighborhood.freeDeliveryMinimum) && neighborhood.freeDeliveryMinimum >= 0)))
+        }))
+        .filter(zone => zone.city && zone.neighborhoods.length);
+    }
+
+    function findDeliveryZone(settings, city) {
+      const cityName = String(city || '').trim().toLocaleLowerCase();
+      return getDeliveryZones(settings).find(zone => zone.city.toLocaleLowerCase() === cityName) || null;
+    }
+
+    function findDeliveryNeighborhood(settings, city, neighborhood) {
+      const areaName = String(neighborhood || '').trim().toLocaleLowerCase();
+      const zone = findDeliveryZone(settings, city);
+      return zone?.neighborhoods.find(area => area.name.toLocaleLowerCase() === areaName) || null;
+    }
+
+    function getDeliveryFee(subtotal, settings, city = '', neighborhood = '') {
+      const deliveryZones = getDeliveryZones(settings);
+      if (deliveryZones.length) {
+        const area = findDeliveryNeighborhood(settings, city, neighborhood);
+        if (!area) return null;
+        if (area.freeDeliveryMinimum !== null && subtotal >= area.freeDeliveryMinimum) return 0;
+        return area.fee;
+      }
       if (subtotal >= 5000) return 0;
       return Number(settings.deliveryFee || 0);
     }
@@ -2457,9 +2502,10 @@
       const settings = getSettings();
       const subtotal = cart.reduce((sum, item) => sum + (Number(item.price) * Number(item.qty)), 0);
       const discount = cart.reduce((sum, item) => sum + ((Number(item.discount) || 0) / 100) * Number(item.price) * Number(item.qty), 0);
-      const delivery = cart.length ? getDeliveryFee(subtotal, settings) : 0;
+      const hasDeliveryZones = getDeliveryZones(settings).length > 0;
+      const delivery = cart.length ? (hasDeliveryZones ? null : getDeliveryFee(subtotal, settings)) : 0;
       const tax = cart.length ? subtotal * (Number(settings.taxRate || 0) / 100) : 0;
-      const total = subtotal + delivery + tax - discount;
+      const total = subtotal + (delivery || 0) + tax - discount;
 
       root.innerHTML = `
         <div class="page-box">
@@ -2510,9 +2556,9 @@
               <div style="margin-top:14px;">
                 <div class="summary-line"><span>Subtotal</span><span>${formatMoney(subtotal)}</span></div>
                 <div class="summary-line"><span>Discount</span><span>-${formatMoney(discount)}</span></div>
-                <div class="summary-line"><span>Delivery</span><span>${formatMoney(delivery)}</span></div>
+                <div class="summary-line"><span>Delivery</span><span>${delivery === null ? 'Xisaabi marka aad doorato meesha gaarsiinta' : formatMoney(delivery)}</span></div>
                 <div class="summary-line"><span>Tax</span><span>${formatMoney(tax)}</span></div>
-                <div class="summary-line total"><span>Grand Total</span><span>${formatMoney(total)}</span></div>
+                <div class="summary-line total"><span>Grand Total</span><span>${delivery === null ? 'Dooro meesha gaarsiinta' : formatMoney(total)}</span></div>
               </div>
               <div style="display:flex;gap:10px;flex-direction:column;margin-top:18px;">
                 <button class="btn btn-primary" onclick="renderStoreHome()">Continue Shopping</button>
@@ -2599,10 +2645,29 @@
       const profilePayment = PAYMENT_METHODS.includes(checkoutDraft.payment)
         ? checkoutDraft.payment
         : 'Cash on Delivery';
+      const deliveryZones = getDeliveryZones(settings);
+      const hasDeliveryZones = deliveryZones.length > 0;
+      const selectedDeliveryZone = hasDeliveryZones ? findDeliveryZone(settings, profileCity) : null;
+      const selectedCity = selectedDeliveryZone?.city || '';
+      const selectedNeighborhood = findDeliveryNeighborhood(settings, selectedCity, profileArea);
+      const selectedArea = selectedNeighborhood?.name || '';
       const subtotal = cart.reduce((sum, item) => sum + Number(item.price) * Number(item.qty), 0);
-      const delivery = getDeliveryFee(subtotal, settings);
+      const discount = cart.reduce((sum, item) => sum + ((Number(item.discount) || 0) / 100) * Number(item.price) * Number(item.qty), 0);
+      const delivery = getDeliveryFee(subtotal, settings, selectedCity || profileCity, selectedArea || profileArea);
       const tax = subtotal * (Number(settings.taxRate || 0) / 100);
-      const total = subtotal + delivery + tax;
+      const total = Math.max(subtotal + (delivery || 0) + tax - discount, 0);
+      const cityField = hasDeliveryZones
+        ? `<select id="customerCity" name="address-level2" autocomplete="shipping address-level2" required>
+            <option value="">Dooro magaalada</option>
+            ${deliveryZones.map(zone => `<option value="${escapeIntegrationValue(zone.city)}" ${zone.city === selectedCity ? 'selected' : ''}>${escapeIntegrationValue(zone.city)}</option>`).join('')}
+          </select>`
+        : `<input type="text" id="customerCity" name="address-level2" autocomplete="shipping address-level2" maxlength="100" value="${escapeIntegrationValue(profileCity)}" required enterkeyhint="next" placeholder="Jigjiga" />`;
+      const areaField = hasDeliveryZones
+        ? `<select id="customerArea" name="address-level3" autocomplete="shipping address-level3" required ${selectedDeliveryZone ? '' : 'disabled'}>
+            <option value="">${selectedDeliveryZone ? 'Dooro xaafadda' : 'Marka hore dooro magaalada'}</option>
+            ${(selectedDeliveryZone?.neighborhoods || []).map(neighborhood => `<option value="${escapeIntegrationValue(neighborhood.name)}" ${neighborhood.name === selectedArea ? 'selected' : ''}>${escapeIntegrationValue(neighborhood.name)}</option>`).join('')}
+          </select>`
+        : `<input type="text" id="customerArea" name="address-level3" autocomplete="shipping address-level3" maxlength="100" value="${escapeIntegrationValue(profileArea)}" enterkeyhint="next" placeholder="Area or neighborhood" />`;
 
       const root = document.getElementById('store-content');
       root.innerHTML = `
@@ -2621,12 +2686,12 @@
                     <input type="tel" id="customerPhone" name="tel" autocomplete="shipping tel" inputmode="tel" maxlength="30" value="${escapeIntegrationValue(profilePhone)}" required enterkeyhint="next" placeholder="+251 9xx xxx xxx" />
                   </div>
                   <div class="field-group">
-                    <label>City</label>
-                    <input type="text" id="customerCity" name="address-level2" autocomplete="shipping address-level2" maxlength="100" value="${escapeIntegrationValue(profileCity)}" required enterkeyhint="next" placeholder="Jigjiga" />
+                    <label>Magaalo / City</label>
+                    ${cityField}
                   </div>
                   <div class="field-group">
-                    <label>Area</label>
-                    <input type="text" id="customerArea" name="address-level3" autocomplete="shipping address-level3" maxlength="100" value="${escapeIntegrationValue(profileArea)}" enterkeyhint="next" placeholder="Area or neighborhood" />
+                    <label>Xaafad / Neighborhood</label>
+                    ${areaField}
                   </div>
                   <div class="field-group">
                     <label>Payment Method</label>
@@ -2658,9 +2723,11 @@
                   <div class="summary-line"><span>${item.name} x ${item.qty}</span><span>${formatMoney(Number(item.price) * Number(item.qty))}</span></div>
                 `).join('')}
                 <div class="summary-line"><span>Subtotal</span><span>${formatMoney(subtotal)}</span></div>
-                <div class="summary-line"><span>Delivery</span><span>${formatMoney(delivery)}</span></div>
+                <div class="summary-line"><span>Discount</span><span>-${formatMoney(discount)}</span></div>
+                <div class="summary-line"><span>Delivery</span><span id="checkoutDeliveryFee">${delivery === null ? 'Dooro magaalada iyo xaafadda' : formatMoney(delivery)}</span></div>
+                <small id="deliveryFeeNote" style="color:var(--muted);"></small>
                 <div class="summary-line"><span>Tax</span><span>${formatMoney(tax)}</span></div>
-                <div class="summary-line total"><span>Grand Total</span><span>${formatMoney(total)}</span></div>
+                <div class="summary-line total"><span>Grand Total</span><span id="checkoutGrandTotal">${delivery === null ? 'Dooro meesha gaarsiinta' : formatMoney(total)}</span></div>
               </div>
             </aside>
           </div>
@@ -2676,10 +2743,59 @@
       };
       paymentSelect.addEventListener('change', updatePaymentInstructions);
       updatePaymentInstructions();
-      ['customerName', 'customerPhone', 'customerCity', 'customerArea', 'customerAddress', 'customerNotes'].forEach(id => {
+      const updateCheckoutTotals = () => {
+        const city = document.getElementById('customerCity').value;
+        const area = document.getElementById('customerArea').value;
+        const deliveryFee = getDeliveryFee(subtotal, settings, city, area);
+        const deliveryElement = document.getElementById('checkoutDeliveryFee');
+        const totalElement = document.getElementById('checkoutGrandTotal');
+        const noteElement = document.getElementById('deliveryFeeNote');
+        if (deliveryFee === null) {
+          deliveryElement.textContent = 'Dooro magaalada iyo xaafadda';
+          totalElement.textContent = 'Dooro meesha gaarsiinta';
+          noteElement.textContent = '';
+          return;
+        }
+        deliveryElement.textContent = formatMoney(deliveryFee);
+        totalElement.textContent = formatMoney(Math.max(subtotal + deliveryFee + tax - discount, 0));
+        const neighborhood = findDeliveryNeighborhood(settings, city, area);
+        if (neighborhood?.freeDeliveryMinimum !== null && neighborhood?.freeDeliveryMinimum !== undefined) {
+          noteElement.textContent = subtotal >= neighborhood.freeDeliveryMinimum
+            ? 'Gaarsiintu waa bilaash; dalabku wuxuu gaaray xadka xaafaddan.'
+            : `Gaarsiintu waa bilaash marka alaabtu gaarto ${formatMoney(neighborhood.freeDeliveryMinimum)}.`;
+        } else {
+          noteElement.textContent = '';
+        }
+      };
+      ['customerName', 'customerPhone', 'customerAddress', 'customerNotes'].forEach(id => {
         document.getElementById(id)?.addEventListener('input', saveCheckoutDraft);
       });
+      if (hasDeliveryZones) {
+        const citySelect = document.getElementById('customerCity');
+        const areaSelect = document.getElementById('customerArea');
+        citySelect.addEventListener('change', () => {
+          const zone = findDeliveryZone(settings, citySelect.value);
+          areaSelect.innerHTML = `<option value="">${zone ? 'Dooro xaafadda' : 'Marka hore dooro magaalada'}</option>${
+            (zone?.neighborhoods || []).map(neighborhood => `<option value="${escapeIntegrationValue(neighborhood.name)}">${escapeIntegrationValue(neighborhood.name)}</option>`).join('')
+          }`;
+          areaSelect.disabled = !zone;
+          saveCheckoutDraft();
+          updateCheckoutTotals();
+        });
+        areaSelect.addEventListener('change', () => {
+          saveCheckoutDraft();
+          updateCheckoutTotals();
+        });
+      } else {
+        ['customerCity', 'customerArea'].forEach(id => {
+          document.getElementById(id)?.addEventListener('input', () => {
+            saveCheckoutDraft();
+            updateCheckoutTotals();
+          });
+        });
+      }
       document.getElementById('paymentMethod')?.addEventListener('change', saveCheckoutDraft);
+      updateCheckoutTotals();
     }
 
     async function handleCheckoutSubmit(event) {
@@ -2705,7 +2821,11 @@
 
       const settings = getSettings();
       const subtotal = cart.reduce((sum, item) => sum + Number(item.price) * Number(item.qty), 0);
-      const delivery = getDeliveryFee(subtotal, settings);
+      const delivery = getDeliveryFee(subtotal, settings, city, area);
+      if (delivery === null) {
+        showToast('Fadlan dooro magaalada iyo xaafadda si delivery-ga saxda ah loo xisaabiyo.', 'warning');
+        return;
+      }
       const tax = subtotal * (Number(settings.taxRate || 0) / 100);
       const discounts = cart.reduce((sum, item) => sum + ((Number(item.discount) || 0) / 100) * Number(item.price) * Number(item.qty), 0);
       const total = Math.max(subtotal + delivery + tax - discounts, 0);
@@ -5031,10 +5151,96 @@
       }
     }
 
+    function renderDeliveryNeighborhoodField(neighborhood = {}) {
+      return `
+        <div class="panel" data-delivery-neighborhood style="margin-top:10px;">
+          <div class="form-grid">
+            <div class="field-group">
+              <label>Neighborhood / Xaafad</label>
+              <input data-neighborhood-name maxlength="100" value="${escapeIntegrationValue(neighborhood.name || '')}" placeholder="Xaafadda" />
+            </div>
+            <div class="field-group">
+              <label>Delivery Fee (ETB)</label>
+              <input data-neighborhood-fee type="number" min="0" step="0.01" value="${escapeIntegrationValue(neighborhood.fee ?? '')}" placeholder="Tusaale: 50" />
+            </div>
+            <div class="field-group">
+              <label>Free Delivery From (ETB, optional)</label>
+              <input data-free-delivery-minimum type="number" min="0" step="0.01" value="${escapeIntegrationValue(neighborhood.freeDeliveryMinimum ?? '')}" placeholder="Madhan = free delivery ma jiro" />
+            </div>
+          </div>
+          <button type="button" class="btn btn-danger btn-small" style="margin-top:10px;" onclick="this.closest('[data-delivery-neighborhood]').remove()">Remove Neighborhood</button>
+        </div>
+      `;
+    }
+
+    function renderDeliveryCityField(zone = {}) {
+      const neighborhoods = Array.isArray(zone.neighborhoods) ? zone.neighborhoods : [];
+      return `
+        <div class="panel" data-delivery-city-row style="margin-top:14px;">
+          <div class="field-group">
+            <label>City / Magaalo</label>
+            <input data-delivery-city-name maxlength="100" value="${escapeIntegrationValue(zone.city || '')}" placeholder="Magaalada" />
+          </div>
+          <div data-delivery-neighborhood-list style="margin-top:12px;">
+            ${neighborhoods.map(renderDeliveryNeighborhoodField).join('')}
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+            <button type="button" class="btn btn-light" onclick="addDeliveryNeighborhoodField(this)">Add Neighborhood</button>
+            <button type="button" class="btn btn-danger" onclick="this.closest('[data-delivery-city-row]').remove()">Remove City</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function addDeliveryCityField() {
+      document.getElementById('deliveryZoneList')
+        .insertAdjacentHTML('beforeend', renderDeliveryCityField({ neighborhoods: [{}] }));
+    }
+
+    function addDeliveryNeighborhoodField(button) {
+      const cityRow = button.closest('[data-delivery-city-row]');
+      cityRow.querySelector('[data-delivery-neighborhood-list]')
+        .insertAdjacentHTML('beforeend', renderDeliveryNeighborhoodField());
+    }
+
+    function collectDeliveryZonesFromSettings() {
+      const cityNames = new Set();
+      return Array.from(document.querySelectorAll('[data-delivery-city-row]')).map(cityRow => {
+        const city = cityRow.querySelector('[data-delivery-city-name]').value.trim();
+        const cityKey = city.toLocaleLowerCase();
+        if (!city) throw new Error('Geli magaca magaalada delivery-ga.');
+        if (cityNames.has(cityKey)) throw new Error(`Magaalada "${city}" laba jeer ayaa lagu daray.`);
+        cityNames.add(cityKey);
+
+        const neighborhoodNames = new Set();
+        const neighborhoods = Array.from(cityRow.querySelectorAll('[data-delivery-neighborhood]')).map(neighborhoodRow => {
+          const name = neighborhoodRow.querySelector('[data-neighborhood-name]').value.trim();
+          const nameKey = name.toLocaleLowerCase();
+          const feeValue = neighborhoodRow.querySelector('[data-neighborhood-fee]').value.trim();
+          const minimumValue = neighborhoodRow.querySelector('[data-free-delivery-minimum]').value.trim();
+          const fee = Number(feeValue);
+          const freeDeliveryMinimum = minimumValue ? Number(minimumValue) : null;
+          if (!name) throw new Error(`Geli xaafad ka tirsan ${city}.`);
+          if (neighborhoodNames.has(nameKey)) throw new Error(`Xaafadda "${name}" ee ${city} laba jeer ayaa lagu daray.`);
+          if (!feeValue || !Number.isFinite(fee) || fee < 0) {
+            throw new Error(`Geli delivery fee sax ah xaafadda ${name}, ${city}.`);
+          }
+          if (freeDeliveryMinimum !== null && (!Number.isFinite(freeDeliveryMinimum) || freeDeliveryMinimum < 0)) {
+            throw new Error(`Geli xadka free delivery sax ah xaafadda ${name}, ${city}.`);
+          }
+          neighborhoodNames.add(nameKey);
+          return { name, fee, freeDeliveryMinimum };
+        });
+        if (!neighborhoods.length) throw new Error(`Ku dar ugu yaraan hal xaafad magaalada ${city}.`);
+        return { city, neighborhoods };
+      });
+    }
+
     function renderAdminSettings() {
       if (!isSupabaseAdmin) return;
       setAdminTitle('Settings');
       const settings = getSettings();
+      const deliveryZones = getDeliveryZones(settings);
       document.getElementById('admin-content').innerHTML = `
         <div class="widget">
           <div class="widget-header"><h3>Website Settings</h3></div>
@@ -5048,10 +5254,18 @@
             <div class="field-group"><label>Upload Logo Image</label><input id="settingLogoFile" type="file" accept="image/*" /></div>
             <div class="field-group"><label>Hero Image URL</label><input id="settingHeroImage" type="url" value="${settings.heroImage || ''}" placeholder="https://example.com/hero.jpg" /></div>
             <div class="field-group"><label>Upload Hero Image</label><input id="settingHeroFile" type="file" accept="image/*" /></div>
-            <div class="field-group"><label>Delivery Fee</label><input id="settingDeliveryFee" type="number" value="${settings.deliveryFee}" /></div>
+            <div class="field-group"><label>Default Delivery Fee (ETB; used until locations are added)</label><input id="settingDeliveryFee" type="number" min="0" step="0.01" value="${settings.deliveryFee}" /></div>
             <div class="field-group"><label>Tax Rate</label><input id="settingTaxRate" type="number" value="${settings.taxRate}" /></div>
             <div class="field-group"><label>Low-Stock Threshold</label><input id="settingLowStock" type="number" value="${settings.lowStockThreshold}" /></div>
             <div class="field-group" style="grid-column:1/-1;"><label>Store Description</label><textarea id="settingDescription">${settings.storeDescription}</textarea></div>
+          </div>
+          <div class="field-group" style="margin-top:18px;">
+            <label>Delivery Prices by City and Neighborhood</label>
+            <small style="color:var(--muted);">Magaalo iyo xaafad kasta u deji qiime. Free Delivery From waa ikhtiyaari; haddii uu madhan yahay, delivery fee-ga xaafadda mar walba waa la qaadaa.</small>
+            <div id="deliveryZoneList">
+              ${deliveryZones.map(renderDeliveryCityField).join('')}
+            </div>
+            <button type="button" class="btn btn-light" style="margin-top:12px;" onclick="addDeliveryCityField()">Add City</button>
           </div>
           <div style="margin-top:18px;"><button class="btn btn-primary" onclick="saveSettings()">Save Settings</button></div>
         </div>
@@ -5193,6 +5407,7 @@
         if (logoFile) settings.logoUrl = await readImageFile(logoFile, 512);
         if (heroFile) settings.heroImage = await readImageFile(heroFile, 1600);
         settings.deliveryFee = Number(document.getElementById('settingDeliveryFee').value || settings.deliveryFee);
+        settings.deliveryZones = collectDeliveryZonesFromSettings();
         settings.taxRate = Number(document.getElementById('settingTaxRate').value || settings.taxRate);
         settings.lowStockThreshold = Number(document.getElementById('settingLowStock').value || settings.lowStockThreshold);
         settings.storeDescription = document.getElementById('settingDescription').value.trim() || settings.storeDescription;
