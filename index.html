@@ -682,6 +682,12 @@
       font-weight: 800;
       color: var(--text);
     }
+    .product-price-usd {
+      display: block;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+    }
     .stock-line {
       margin-bottom: 12px;
       font-size: 11px;
@@ -1250,6 +1256,7 @@
         white-space: nowrap;
       }
       .price-current { font-size: 9px; }
+      .product-price-usd { font-size: 11px; }
       .admin-shell { display: block; }
       .admin-sidebar { width: 100%; }
       .admin-content { padding: 18px 16px; }
@@ -1913,6 +1920,70 @@
       return `$${(Number(value) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     }
 
+    function getProductSellingPriceUSD(product) {
+      const savedUsdPrice = Number(product.priceUSD);
+      if (Number.isFinite(savedUsdPrice) && savedUsdPrice > 0) return savedUsdPrice;
+      const rate = getCurrentUsdToEtbRate();
+      const etbPrice = Number(product.price);
+      return rate > 0 && etbPrice > 0 ? etbPrice / rate : null;
+    }
+
+    function renderCustomerProductPrice(product) {
+      const usdPrice = getProductSellingPriceUSD(product);
+      return `
+        <div class="product-price-pair">
+          <span class="price-current">${formatMoney(product.price)}</span>
+          ${usdPrice !== null ? `<span class="product-price-usd">${formatUsd(usdPrice)} USD</span>` : ''}
+        </div>
+      `;
+    }
+
+    function bindProductCurrencyFields(usdFieldId, etbFieldId, rate, baseFieldId, vatFieldId, modeFieldId) {
+      const usdField = document.getElementById(usdFieldId);
+      const etbField = document.getElementById(etbFieldId);
+      const baseField = document.getElementById(baseFieldId);
+      const vatField = document.getElementById(vatFieldId);
+      const modeField = document.getElementById(modeFieldId);
+      if (!usdField || !etbField || !baseField || !vatField || !modeField) return;
+
+      let syncingFromUsd = false;
+      const syncUsdFromEtb = () => {
+        if (syncingFromUsd || rate <= 0) return;
+        const etbPrice = Number(etbField.value);
+        usdField.value = Number.isFinite(etbPrice) && etbPrice > 0
+          ? (etbPrice / rate).toFixed(2)
+          : '';
+      };
+      const syncEtbFromUsd = () => {
+        if (rate <= 0) return;
+        const usdPrice = Number(usdField.value);
+        if (!Number.isFinite(usdPrice) || usdPrice <= 0) return;
+        const etbPrice = convertUsdPriceToEtb(usdPrice, rate);
+        syncingFromUsd = true;
+        if (modeField.value === 'auto') {
+          const vat = Number(vatField.value) || 0;
+          baseField.value = (etbPrice / (1 + vat / 100)).toFixed(4);
+          baseField.dispatchEvent(new Event('input', { bubbles: true }));
+        } else {
+          etbField.value = etbPrice;
+        }
+        syncingFromUsd = false;
+      };
+
+      usdField.addEventListener('input', () => {
+        usdField.dataset.userEdited = 'true';
+        syncEtbFromUsd();
+      });
+      etbField.addEventListener('input', () => {
+        etbField.dataset.userEdited = 'true';
+        syncUsdFromEtb();
+      });
+      [baseField, vatField, modeField].forEach(field => {
+        field.addEventListener('input', syncUsdFromEtb);
+        field.addEventListener('change', syncUsdFromEtb);
+      });
+    }
+
     function getLocalDateKey(date = new Date()) {
       const year = date.getFullYear();
       const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -2480,7 +2551,7 @@
               <span>(${product.reviews || 0})</span>
             </div>
             <div class="price-row">
-              <span class="price-current">${formatMoney(product.price)}</span>
+              ${renderCustomerProductPrice(product)}
             </div>
             <div class="stock-line ${stockState}"><strong>${stockText}</strong></div>
             ${externalStock.length ? `<div class="stock-line">${externalStock.map(source => `<div>${escapeIntegrationValue(source.location || source.name)}: <strong>${source.quantity > 0 ? `${source.quantity} available` : 'Out of stock'}</strong>${source.stale ? ' (sync needed)' : ''}</div>`).join('')}</div>` : ''}
@@ -3247,7 +3318,7 @@
               <span>(${product.reviews || 0} Reviews)</span>
             </div>
             <div class="price-row">
-              <span class="price-current">${formatMoney(product.price)}</span>
+              ${renderCustomerProductPrice(product)}
             </div>
             <div class="stock-line ${product.stock <= getSettings().lowStockThreshold ? 'warning' : 'normal'}" style="margin:10px 0 18px;"><strong>${product.stock === 0 ? 'Out of stock' : product.stock <= getSettings().lowStockThreshold ? 'Low stock' : 'In stock'}</strong></div>
             <div class="qty-controls" style="margin-bottom:16px;">
@@ -3275,7 +3346,7 @@
               <img class="product-image" src="${item.image}" alt="${item.name}" onclick="openProductModal('${item.id}'); closeModal();" />
               <div class="product-body">
                 <div class="product-name" onclick="openProductModal('${item.id}'); closeModal();">${item.name}</div>
-                <div class="price-row"><span class="price-current">${formatMoney(item.price)}</span></div>
+                <div class="price-row">${renderCustomerProductPrice(item)}</div>
               </div>
             </div>
           `).join('') : '<div class="empty-state" style="grid-column:1/-1;">No related items found.</div>'}
@@ -3645,6 +3716,7 @@
 
     function openAddProductModal() {
       const categories = db.get(DB_KEYS.categories, defaultCategories);
+      const currentRate = getCurrentUsdToEtbRate();
       openModal(`
         <button class="modal-close" onclick="closeModal()"><i class="fa-solid fa-xmark"></i></button>
         <h2>Add Product</h2>
@@ -3657,14 +3729,15 @@
             <div class="field-group"><label>Base Price</label><input id="formProductBasePrice" type="number" min="0" step="0.01" value="200" /></div>
             <div class="field-group"><label>VAT %</label><input id="formProductVatRate" type="number" min="0" step="0.01" value="15" /></div>
             <div class="field-group"><label>Price Mode</label><select id="formProductPriceMode"><option value="auto">Auto from VAT</option><option value="manual">Manual</option></select></div>
-            <div class="field-group"><label>Final Selling Price</label><input id="formProductPrice" type="number" min="1" step="0.01" required value="230" /></div>
+            <div class="field-group"><label>Selling Price (USD)</label><input id="formProductPriceUSD" type="number" min="0.01" step="0.01" value="${currentRate > 0 ? (230 / currentRate).toFixed(2) : ''}" ${currentRate > 0 ? 'required' : 'disabled'} /><small>${currentRate > 0 ? `1 USD = ${currentRate.toLocaleString()} ETB; ETB-ga si toos ah ayaa loo xisaabinayaa.` : 'Marka hore geli sarifka maanta qaybta Exchange Rates.'}</small></div>
+            <div class="field-group"><label>Final Selling Price (ETB / Birr)</label><input id="formProductPrice" type="number" min="1" step="0.01" required value="230" /></div>
             <div class="field-group"><label>Old Price</label><input id="formProductOldPrice" type="number" min="1" step="0.01" /></div>
             <div class="field-group"><label>Fulfillment store / branch (admin only)</label><input id="formProductSourceStore" maxlength="100" placeholder="e.g. Halal Super Market" /><small>Private routing note. Customers will not see this.</small></div>
             <div class="field-group"><label>Discount %</label><input id="formProductDiscount" type="number" min="0" value="0" /></div>
             <div class="field-group"><label>Stock</label><input id="formProductStock" type="number" min="0" value="0" required /></div>
           </div>
           <div class="field-group" style="margin-top:16px;"><label>Description</label><textarea id="formProductDescription" required></textarea></div>
-          <div class="field-group" style="margin-top:16px;"><label>Purchase cost (USD)</label><input id="formProductCostUSD" type="number" min="0" step="0.01" value="0" /><small>Supplier cost in US dollars. The store sale price remains in ETB.</small></div>
+          <div class="field-group" style="margin-top:16px;"><label>Purchase cost (USD)</label><input id="formProductCostUSD" type="number" min="0" step="0.01" value="0" /><small>Supplier cost in US dollars. The selling price can be entered in USD and is converted to ETB using today's rate.</small></div>
           <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;">
             <button class="btn btn-primary" type="submit">Save Product</button>
             <button class="btn btn-dark" type="button" onclick="closeModal()">Cancel</button>
@@ -3681,6 +3754,14 @@
         }
       });
       document.getElementById('formProductPriceMode').dispatchEvent(new Event('change'));
+      bindProductCurrencyFields(
+        'formProductPriceUSD',
+        'formProductPrice',
+        currentRate,
+        'formProductBasePrice',
+        'formProductVatRate',
+        'formProductPriceMode'
+      );
     }
 
     function openEditProductModal(productId) {
@@ -3688,9 +3769,13 @@
       const product = products.find(item => item.id === productId);
       if (!product) return;
       const categories = db.get(DB_KEYS.categories, defaultCategories);
-      const basePrice = Number(product.basePrice ?? product.price) || 0;
       const vatRate = Number(product.vatRate ?? 15) || 0;
       const priceMode = product.priceMode || 'auto';
+      const basePrice = priceMode === 'auto'
+        ? Number(product.price) / (1 + vatRate / 100)
+        : Number(product.basePrice ?? product.price) || 0;
+      const currentRate = getCurrentUsdToEtbRate();
+      const sellingPriceUSD = getProductSellingPriceUSD(product);
       const productFulfillment = db.get(DB_KEYS.productFulfillment, {});
       openModal(`
         <button class="modal-close" onclick="closeModal()"><i class="fa-solid fa-xmark"></i></button>
@@ -3704,14 +3789,15 @@
             <div class="field-group"><label>Base Price</label><input id="editProductBasePrice" type="number" min="0" step="0.01" value="${basePrice}" /></div>
             <div class="field-group"><label>VAT %</label><input id="editProductVatRate" type="number" min="0" step="0.01" value="${vatRate}" /></div>
             <div class="field-group"><label>Price Mode</label><select id="editProductPriceMode"><option value="auto" ${priceMode === 'auto' ? 'selected' : ''}>Auto from VAT</option><option value="manual" ${priceMode === 'manual' ? 'selected' : ''}>Manual</option></select></div>
-            <div class="field-group"><label>Final Selling Price</label><input id="editProductPrice" type="number" min="1" step="0.01" value="${product.price}" required ${priceMode === 'auto' ? 'readonly' : ''} /></div>
+            <div class="field-group"><label>Selling Price (USD)</label><input id="editProductPriceUSD" type="number" min="0.01" step="0.01" value="${sellingPriceUSD !== null ? sellingPriceUSD.toFixed(2) : ''}" data-original-usd="${sellingPriceUSD !== null ? sellingPriceUSD.toFixed(2) : ''}" ${currentRate > 0 ? 'required' : 'disabled'} /><small>${currentRate > 0 ? `1 USD = ${currentRate.toLocaleString()} ETB; ETB-ga si toos ah ayaa loo xisaabinayaa.` : 'Marka hore geli sarifka maanta qaybta Exchange Rates.'}</small></div>
+            <div class="field-group"><label>Final Selling Price (ETB / Birr)</label><input id="editProductPrice" type="number" min="1" step="0.01" value="${product.price}" required ${priceMode === 'auto' ? 'readonly' : ''} /></div>
             <div class="field-group"><label>Old Price</label><input id="editProductOldPrice" type="number" min="1" step="0.01" value="${product.oldPrice || product.price}" /></div>
             <div class="field-group"><label>Fulfillment store / branch (admin only)</label><input id="editProductSourceStore" maxlength="100" value="${escapeIntegrationValue(productFulfillment[productId]?.sourceStore || '')}" placeholder="e.g. Halal Super Market" /><small>Private routing note. Customers will not see this.</small></div>
             <div class="field-group"><label>Discount %</label><input id="editProductDiscount" type="number" min="0" value="${product.discount || 0}" /></div>
             <div class="field-group"><label>Stock</label><input id="editProductStock" type="number" min="0" value="${product.stock}" required /></div>
           </div>
           <div class="field-group" style="margin-top:16px;"><label>Description</label><textarea id="editProductDescription" required>${product.description}</textarea></div>
-          <div class="field-group" style="margin-top:16px;"><label>Purchase cost (USD)</label><input id="editProductCostUSD" type="number" min="0" step="0.01" value="${Number(product.costUSD) || 0}" /><small>Supplier cost in US dollars. The store sale price remains in ETB.</small></div>
+          <div class="field-group" style="margin-top:16px;"><label>Purchase cost (USD)</label><input id="editProductCostUSD" type="number" min="0" step="0.01" value="${Number(product.costUSD) || 0}" /><small>Supplier cost in US dollars. The selling price can be entered in USD and is converted to ETB using today's rate.</small></div>
           <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;">
             <button class="btn btn-primary" type="submit">Update Product</button>
             <button class="btn btn-dark" type="button" onclick="closeModal()">Cancel</button>
@@ -3724,6 +3810,14 @@
         document.getElementById('editProductPrice').readOnly = mode !== 'manual';
       });
       document.getElementById('editProductPriceMode').dispatchEvent(new Event('change'));
+      bindProductCurrencyFields(
+        'editProductPriceUSD',
+        'editProductPrice',
+        currentRate,
+        'editProductBasePrice',
+        'editProductVatRate',
+        'editProductPriceMode'
+      );
     }
 
     async function saveProductForm(event) {
@@ -3756,12 +3850,20 @@
         const productId = uid('prod');
         const uploadedImage = await uploadProductImage(imageFile, productId);
         uploadedImageUrl = uploadedImage.url;
-        const price = Number(document.getElementById('formProductPrice').value) || 0;
+        const currentRate = getCurrentUsdToEtbRate();
+        const usdPriceField = document.getElementById('formProductPriceUSD');
+        const enteredPriceUSD = Number(usdPriceField.value) || 0;
+        const usdPriceWasEntered = usdPriceField.dataset.userEdited === 'true';
+        if (usdPriceWasEntered && enteredPriceUSD > 0 && currentRate <= 0) {
+          throw new Error('Marka hore geli sarifka maanta qaybta Exchange Rates.');
+        }
+        const price = usdPriceWasEntered && enteredPriceUSD > 0
+          ? convertUsdPriceToEtb(enteredPriceUSD, currentRate)
+          : Number(document.getElementById('formProductPrice').value) || 0;
         const oldPrice = Number(document.getElementById('formProductOldPrice').value) || 0;
         const basePrice = Number(document.getElementById('formProductBasePrice').value) || 0;
         const vatRate = Number(document.getElementById('formProductVatRate').value) || 0;
         const priceMode = document.getElementById('formProductPriceMode').value || 'auto';
-        const currentRate = getCurrentUsdToEtbRate();
         const newProduct = {
           id: productId,
           name,
@@ -3774,7 +3876,7 @@
           priceMode,
           price,
           oldPrice,
-          priceUSD: currentRate > 0 ? price / currentRate : null,
+          priceUSD: currentRate > 0 ? (usdPriceWasEntered && enteredPriceUSD > 0 ? enteredPriceUSD : price / currentRate) : null,
           oldPriceUSD: oldPrice > 0 && currentRate > 0 ? oldPrice / currentRate : null,
           discount: Number(document.getElementById('formProductDiscount').value) || 0,
           stock: Number(document.getElementById('formProductStock').value) || 0,
@@ -3957,11 +4059,29 @@
       products[index].basePrice = Number(document.getElementById('editProductBasePrice').value) || 0;
       products[index].vatRate = Number(document.getElementById('editProductVatRate').value) || 0;
       products[index].priceMode = document.getElementById('editProductPriceMode').value || 'auto';
-      products[index].price = Number(document.getElementById('editProductPrice').value) || 0;
-      products[index].oldPrice = Number(document.getElementById('editProductOldPrice').value) || products[index].price;
       const currentRate = getCurrentUsdToEtbRate();
+      const usdPriceField = document.getElementById('editProductPriceUSD');
+      const enteredPriceUSD = Number(usdPriceField.value) || 0;
+      const originalPriceUSD = Number(usdPriceField.dataset.originalUsd) || 0;
+      const priceUSDChanged = usdPriceField.dataset.userEdited === 'true'
+        && enteredPriceUSD > 0
+        && enteredPriceUSD.toFixed(2) !== originalPriceUSD.toFixed(2);
+      if (enteredPriceUSD > 0 && currentRate <= 0) {
+        showToast('Marka hore geli sarifka maanta qaybta Exchange Rates.', 'warning');
+        return;
+      }
+      const enteredPriceETB = Number(document.getElementById('editProductPrice').value) || 0;
+      const priceETBChanged = enteredPriceETB !== Number(products[index].price);
+      products[index].price = priceUSDChanged
+        ? convertUsdPriceToEtb(enteredPriceUSD, currentRate)
+        : enteredPriceETB;
+      products[index].oldPrice = Number(document.getElementById('editProductOldPrice').value) || products[index].price;
       if (currentRate > 0) {
-        products[index].priceUSD = products[index].price / currentRate;
+        if (priceUSDChanged) products[index].priceUSD = enteredPriceUSD;
+        else if (priceETBChanged) products[index].priceUSD = products[index].price / currentRate;
+        else products[index].priceUSD = Number(products[index].priceUSD) > 0
+          ? Number(products[index].priceUSD)
+          : products[index].price / currentRate;
         products[index].oldPriceUSD = products[index].oldPrice / currentRate;
       }
       products[index].discount = Number(document.getElementById('editProductDiscount').value) || 0;
@@ -4490,7 +4610,7 @@
       document.getElementById('admin-content').innerHTML = `
         <div class="widget">
           <div class="widget-header"><h3>Daily USD → ETB Rate</h3></div>
-          <p style="color:var(--muted);margin-bottom:16px;">Subax kasta geli sarifkii shalay iyo kan maanta. Haddii sarifku is beddelo, qiimaha iibka ETB ee alaabtu si toos ah ayuu ula jaanqaadayaa sarifka cusub. Haddii sarifku isku mid yahay, qiimayaashu ma is beddelayaan.</p>
+          <p style="color:var(--muted);margin-bottom:16px;">Subax kasta geli sarifkii shalay iyo kan maanta. Qiimaha iibka USD ee alaabtu wuu joogayaa; qiimaha ETB/Birr si toos ah ayuu ula jaanqaadayaa sarifka cusub.</p>
           <form class="form-grid" onsubmit="saveDailyExchangeRate(event)">
             <div class="field-group">
               <label for="exchangeRateDate">Date</label>
@@ -4519,13 +4639,13 @@
         <div class="widget">
           <div class="widget-header"><h3>Estimated Gross Profit</h3></div>
           ${todayRate > 0
-            ? `<p>Based on today's rate and the USD purchase costs entered on products. Sale prices stay in ETB.</p>
+            ? `<p>Based on today's rate, USD purchase costs, and USD selling prices entered on products.</p>
               <div class="list-slim" style="margin-top:12px;">
                 <div class="list-row"><span>Products with USD cost entered</span><strong>${productsWithUsdCost.length}</strong></div>
                 <div class="list-row"><span>Estimated gross profit at current stock</span><strong>${formatMoney(estimatedInventoryProfit)}</strong></div>
               </div>
               <small style="display:block;margin-top:10px;color:var(--muted);">Estimate only; does not include shipping, customs, bank fees, damaged stock, or other operating costs. Existing legacy “cost” values are not assumed to be USD.</small>`
-            : '<p>Geli sarifka maanta, kadib ku qor USD purchase cost alaabta qaybta Products → Edit si qiyaasta faa’iidada loo xisaabiyo.</p>'}
+            : '<p>Geli sarifka maanta si qiimaha iibka USD iyo ETB loo xisaabiyo, kadibna ku qor USD purchase cost alaabta qaybta Products → Edit.</p>'}
         </div>
         <div class="table-wrap">
           <div class="table-panel-header"><h3>Exchange Rate History</h3><span>${history.length} saved days</span></div>
@@ -4542,7 +4662,7 @@
       `;
     }
 
-    function saveDailyExchangeRate(event) {
+    async function saveDailyExchangeRate(event) {
       event.preventDefault();
       const date = document.getElementById('exchangeRateDate').value;
       const previousDayRate = Number(document.getElementById('yesterdayUsdEtbRate').value);
@@ -4552,11 +4672,17 @@
         showToast('Geli laba sarif oo sax ah oo ka weyn eber.', 'warning');
         return;
       }
+      if (!supabase || !isSupabaseAdmin || !supabaseSyncReady) {
+        showToast('Sarifka lama kaydin: Admin-ka iyo Supabase waa inay si sax ah ugu xiran yihiin.', 'danger');
+        return;
+      }
 
       const settings = getSettings();
       const history = Array.isArray(settings.exchangeRateHistory) ? settings.exchangeRateHistory : [];
       const rateChanged = todayRate !== previousDayRate;
       const products = db.get(DB_KEYS.products, defaultProducts);
+      const previousSettingsData = localStorage.getItem(DB_KEYS.settings);
+      const previousProductsData = localStorage.getItem(DB_KEYS.products);
       let updatedPrices = 0;
       products.forEach(product => {
         let basePriceUSD = Number(product.priceUSD);
@@ -4579,6 +4705,10 @@
           if (Number.isFinite(baseOldPriceUSD) && baseOldPriceUSD > 0) {
             product.oldPrice = convertUsdPriceToEtb(baseOldPriceUSD, todayRate);
           }
+          if (product.priceMode === 'auto') {
+            const vatRate = Number(product.vatRate) || 0;
+            product.basePrice = product.price / (1 + vatRate / 100);
+          }
           updatedPrices += 1;
         }
       });
@@ -4595,15 +4725,46 @@
         .sort((a, b) => a.date.localeCompare(b.date))
         .slice(-365);
       settings.usdToEtbRate = todayRate;
-      db.set(DB_KEYS.products, products);
-      db.set(DB_KEYS.settings, settings);
-      renderAdminExchangeRates();
-      showToast(
-        !rateChanged
-          ? `Sarifku isma beddelin; qiimaha alaabtuna sidii ayuu ahaanayaa.`
-          : `Sarifka waa la kaydiyey; qiimaha ETB ee ${updatedPrices} alaab waa la cusboonaysiiyey.`,
-        'success'
-      );
+      const syncKeys = [DB_KEYS.products, DB_KEYS.settings];
+      const deferredKeys = [...pendingSupabaseKeys].filter(key => !syncKeys.includes(key));
+      const submitButton = event.submitter;
+      if (submitButton?.disabled) return;
+      if (submitButton) submitButton.disabled = true;
+      const restorePreviousData = () => {
+        if (previousProductsData === null) localStorage.removeItem(DB_KEYS.products);
+        else localStorage.setItem(DB_KEYS.products, previousProductsData);
+        if (previousSettingsData === null) localStorage.removeItem(DB_KEYS.settings);
+        else localStorage.setItem(DB_KEYS.settings, previousSettingsData);
+      };
+      try {
+        clearTimeout(supabaseSyncTimer);
+        pendingSupabaseKeys.clear();
+        deferredKeys.forEach(key => pendingSupabaseKeys.add(key));
+        localStorage.setItem(DB_KEYS.products, JSON.stringify(products));
+        localStorage.setItem(DB_KEYS.settings, JSON.stringify(settings));
+        const saved = await syncLocalDataToSupabase(syncKeys);
+        if (!saved) {
+          restorePreviousData();
+          deferredKeys.forEach(key => scheduleSupabaseSync(key));
+          showToast('Sarifka iyo qiimaha alaabta lama kaydin. Isbeddelkii hore waa la ilaaliyey; isku day mar kale.', 'danger');
+          return;
+        }
+        deferredKeys.forEach(key => scheduleSupabaseSync(key));
+        renderAdminExchangeRates();
+        showToast(
+          !rateChanged
+            ? `Sarifku isma beddelin; qiimaha ETB ee alaabtuna sidii ayuu ahaanayaa.`
+            : `Sarifka waa la kaydiyey; qiimaha ETB ee ${updatedPrices} alaab waa la cusboonaysiiyey.`,
+          'success'
+        );
+      } catch (error) {
+        restorePreviousData();
+        deferredKeys.forEach(key => scheduleSupabaseSync(key));
+        console.error('Daily exchange rate save failed:', error);
+        showToast(`Sarifka iyo qiimaha alaabta lama kaydin: ${error.message}`, 'danger');
+      } finally {
+        if (submitButton?.isConnected) submitButton.disabled = false;
+      }
     }
 
     function resetTestAccountingData() {
