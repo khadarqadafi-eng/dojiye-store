@@ -24,6 +24,14 @@ declare
   tax_amount numeric := 0;
   order_total numeric := 0;
   payment_method text;
+  payment_currency text;
+  payment_amount numeric := 0;
+  exchange_rate numeric := 0;
+  delivery_zones jsonb;
+  delivery_zone jsonb;
+  delivery_neighborhood jsonb;
+  has_delivery_zones boolean := false;
+  free_delivery_minimum numeric;
   safe_products jsonb := '[]'::jsonb;
   safe_fulfillment_products jsonb := '[]'::jsonb;
   order_record jsonb;
@@ -60,6 +68,14 @@ begin
        'M-Pesa'
      ) then
     raise exception 'Selected payment method is not available.';
+  end if;
+
+  payment_currency := coalesce(order_data ->> 'paymentCurrency', 'ETB');
+  if payment_currency not in ('ETB', 'USD') then
+    raise exception 'Selected payment currency is not available.';
+  end if;
+  if payment_currency = 'USD' and payment_method <> 'Cash on Delivery' then
+    raise exception 'USD payment is only available as cash on delivery.';
   end if;
 
   if coalesce(jsonb_typeof(order_data -> 'products'), '') <> 'array'
@@ -132,8 +148,42 @@ begin
   from public.dojiye_store_data
   where key = 'dojiye_settings';
 
+  delivery_zones := settings_data -> 'deliveryZones';
   delivery_fee := greatest(coalesce((settings_data ->> 'deliveryFee')::numeric, 0), 0);
+  free_delivery_minimum := null;
+  if jsonb_typeof(delivery_zones) = 'array' then
+    has_delivery_zones := jsonb_array_length(delivery_zones) > 0;
+  end if;
+  if has_delivery_zones then
+    select zone.value into delivery_zone
+    from jsonb_array_elements(delivery_zones) as zone(value)
+    where lower(btrim(coalesce(zone.value ->> 'city', ''))) = lower(btrim(order_data ->> 'city'))
+    limit 1;
+    if delivery_zone is null then
+      raise exception 'The selected delivery city is not configured.';
+    end if;
+
+    select neighborhood.value into delivery_neighborhood
+    from jsonb_array_elements(coalesce(delivery_zone -> 'neighborhoods', '[]'::jsonb)) as neighborhood(value)
+    where lower(btrim(coalesce(neighborhood.value ->> 'name', ''))) = lower(btrim(order_data ->> 'area'))
+    limit 1;
+    if delivery_neighborhood is null then
+      raise exception 'The selected delivery neighborhood is not configured.';
+    end if;
+
+    if coalesce(delivery_neighborhood ->> 'fee', '') !~ '^[0-9]+([.][0-9]+)?$' then
+      raise exception 'The selected neighborhood delivery fee is invalid.';
+    end if;
+    delivery_fee := greatest((delivery_neighborhood ->> 'fee')::numeric, 0);
+    if coalesce(delivery_neighborhood ->> 'freeDeliveryMinimum', '') <> '' then
+      if coalesce(delivery_neighborhood ->> 'freeDeliveryMinimum', '') !~ '^[0-9]+([.][0-9]+)?$' then
+        raise exception 'The selected neighborhood free delivery threshold is invalid.';
+      end if;
+      free_delivery_minimum := greatest((delivery_neighborhood ->> 'freeDeliveryMinimum')::numeric, 0);
+    end if;
+  end if;
   tax_rate := greatest(coalesce((settings_data ->> 'taxRate')::numeric, 0), 0);
+  exchange_rate := greatest(coalesce((settings_data ->> 'usdToEtbRate')::numeric, 0), 0);
 
   for line_item in
     select value from jsonb_array_elements(order_data -> 'products')
@@ -216,8 +266,23 @@ begin
     ));
   end loop;
 
+  if (free_delivery_minimum is not null and subtotal >= free_delivery_minimum)
+     or (not has_delivery_zones and subtotal >= 5000) then
+    delivery_fee := 0;
+  end if;
+
+  if payment_currency = 'USD' then
+    if exchange_rate <= 0 then
+      raise exception 'A valid daily USD to ETB rate is required for USD payment.';
+    end if;
+  end if;
+
   tax_amount := subtotal * tax_rate / 100;
   order_total := greatest(subtotal + delivery_fee + tax_amount - total_discount, 0);
+  payment_amount := case
+    when payment_currency = 'USD' then round(order_total / exchange_rate, 2)
+    else order_total
+  end;
 
   order_record := jsonb_build_object(
     'id', order_data ->> 'id',
@@ -229,6 +294,9 @@ begin
     'address', order_data ->> 'address',
     'notes', coalesce(order_data ->> 'notes', ''),
     'payment', payment_method,
+    'paymentCurrency', payment_currency,
+    'paymentAmount', payment_amount,
+    'paymentExchangeRate', exchange_rate,
     'paymentStatus', 'Pending manual confirmation',
     'amount', order_total,
     'status', 'Pending',

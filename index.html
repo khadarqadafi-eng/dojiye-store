@@ -1920,6 +1920,29 @@
       return `$${(Number(value) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     }
 
+    function convertEtbToUsd(etbAmount, exchangeRate = getCurrentUsdToEtbRate()) {
+      if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) return null;
+      return Math.round((Number(etbAmount) / exchangeRate) * 100) / 100;
+    }
+
+    function formatCurrencyAmount(etbAmount, currency = 'ETB') {
+      if (currency === 'USD') {
+        const usdAmount = convertEtbToUsd(etbAmount);
+        return usdAmount === null ? 'Sarifka maanta lama gelin' : formatUsd(usdAmount);
+      }
+      return formatMoney(etbAmount);
+    }
+
+    function getCurrentCartItems() {
+      const catalog = new Map(
+        db.get(DB_KEYS.products, defaultProducts).map(product => [product.id, product])
+      );
+      return db.get(DB_KEYS.cart, []).map(item => {
+        const currentProduct = catalog.get(item.id);
+        return currentProduct ? { ...currentProduct, qty: item.qty } : item;
+      });
+    }
+
     function getProductSellingPriceUSD(product) {
       const savedUsdPrice = Number(product.priceUSD);
       if (Number.isFinite(savedUsdPrice) && savedUsdPrice > 0) return savedUsdPrice;
@@ -2568,13 +2591,18 @@
     }
 
     function renderCartPage() {
+      state.currentStorePage = 'cart';
       const root = document.getElementById('store-content');
-      const cart = db.get(DB_KEYS.cart, []);
+      const cart = getCurrentCartItems();
       const settings = getSettings();
+      const currency = getCheckoutCurrency();
+      const checkoutDraft = getCheckoutDraft();
       const subtotal = cart.reduce((sum, item) => sum + (Number(item.price) * Number(item.qty)), 0);
       const discount = cart.reduce((sum, item) => sum + ((Number(item.discount) || 0) / 100) * Number(item.price) * Number(item.qty), 0);
       const hasDeliveryZones = getDeliveryZones(settings).length > 0;
-      const delivery = cart.length ? (hasDeliveryZones ? null : getDeliveryFee(subtotal, settings)) : 0;
+      const delivery = cart.length
+        ? getDeliveryFee(subtotal, settings, checkoutDraft.city, checkoutDraft.area)
+        : 0;
       const tax = cart.length ? subtotal * (Number(settings.taxRate || 0) / 100) : 0;
       const total = subtotal + (delivery || 0) + tax - discount;
 
@@ -2606,7 +2634,7 @@
                             </div>
                           </div>
                         </td>
-                        <td>${formatMoney(item.price)}</td>
+                        <td>${formatCurrencyAmount(item.price, currency)}</td>
                         <td>
                           <div class="qty-controls">
                             <button class="qty-btn" onclick="changeQty('${item.id}', -1)">-</button>
@@ -2614,7 +2642,9 @@
                             <button class="qty-btn" onclick="changeQty('${item.id}', 1)">+</button>
                           </div>
                         </td>
-                        <td>${formatMoney(Number(item.price) * Number(item.qty))}</td>
+                        <td>${currency === 'USD' && getProductSellingPriceUSD(item) !== null
+                          ? formatUsd(getProductSellingPriceUSD(item) * Number(item.qty))
+                          : formatCurrencyAmount(Number(item.price) * Number(item.qty), currency)}</td>
                         <td><button class="btn btn-danger btn-small" onclick="removeFromCart('${item.id}')">Remove</button></td>
                       </tr>
                     `).join('')}
@@ -2624,12 +2654,13 @@
             </div>
             <aside class="summary-box">
               <h3>Order Summary</h3>
+              ${renderPaymentCurrencyChoice(currency, 'cart')}
               <div style="margin-top:14px;">
-                <div class="summary-line"><span>Subtotal</span><span>${formatMoney(subtotal)}</span></div>
-                <div class="summary-line"><span>Discount</span><span>-${formatMoney(discount)}</span></div>
-                <div class="summary-line"><span>Delivery</span><span>${delivery === null ? 'Xisaabi marka aad doorato meesha gaarsiinta' : formatMoney(delivery)}</span></div>
-                <div class="summary-line"><span>Tax</span><span>${formatMoney(tax)}</span></div>
-                <div class="summary-line total"><span>Grand Total</span><span>${delivery === null ? 'Dooro meesha gaarsiinta' : formatMoney(total)}</span></div>
+                <div class="summary-line"><span>Subtotal</span><span>${formatCurrencyAmount(subtotal, currency)}</span></div>
+                <div class="summary-line"><span>Discount</span><span>-${formatCurrencyAmount(discount, currency)}</span></div>
+                <div class="summary-line"><span>Delivery</span><span>${delivery === null ? 'Xisaabi marka aad doorato meesha gaarsiinta' : formatCurrencyAmount(delivery, currency)}</span></div>
+                <div class="summary-line"><span>Tax</span><span>${formatCurrencyAmount(tax, currency)}</span></div>
+                <div class="summary-line total"><span>Grand Total</span><span>${delivery === null ? 'Dooro meesha gaarsiinta' : formatCurrencyAmount(total, currency)}</span></div>
               </div>
               <div style="display:flex;gap:10px;flex-direction:column;margin-top:18px;">
                 <button class="btn btn-primary" onclick="renderStoreHome()">Continue Shopping</button>
@@ -2685,6 +2716,45 @@
       }
     }
 
+    function getCheckoutCurrency() {
+      return getCheckoutDraft().currency === 'USD' && getCurrentUsdToEtbRate() > 0
+        ? 'USD'
+        : 'ETB';
+    }
+
+    function renderPaymentCurrencyChoice(currency, idPrefix) {
+      const rate = getCurrentUsdToEtbRate();
+      return `
+        <div class="field-group" style="grid-column:1/-1;">
+          <label>Lacagta aad ku bixinayso / Payment Currency</label>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;">
+            <label class="panel" style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:12px;">
+              <input type="radio" name="${idPrefix}PaymentCurrency" value="ETB" ${currency === 'ETB' ? 'checked' : ''} onchange="setCheckoutCurrency(this.value)" />
+              Birr (ETB)
+            </label>
+            <label class="panel" style="display:flex;align-items:center;gap:8px;cursor:${rate > 0 ? 'pointer' : 'not-allowed'};padding:12px;opacity:${rate > 0 ? '1' : '0.55'};">
+              <input type="radio" name="${idPrefix}PaymentCurrency" value="USD" ${currency === 'USD' ? 'checked' : ''} ${rate > 0 ? '' : 'disabled'} onchange="setCheckoutCurrency(this.value)" />
+              Dollar (USD)
+            </label>
+          </div>
+          <small style="color:var(--muted);">${rate > 0 ? `Sarifka maanta: 1 USD = ${rate.toLocaleString()} ETB. Delivery-gana lacagta aad doorato ayaa lagu tusayaa.` : 'Dollar doorashadiisu way furmaysaa marka Admin-ku geliyo sarifka maanta.'}</small>
+        </div>
+      `;
+    }
+
+    function setCheckoutCurrency(currency) {
+      const nextCurrency = currency === 'USD' && getCurrentUsdToEtbRate() > 0 ? 'USD' : 'ETB';
+      const draft = getCheckoutDraft();
+      draft.currency = nextCurrency;
+      sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(draft));
+      if (state.currentStorePage === 'checkout') {
+        saveCheckoutDraft();
+        renderCheckoutPage();
+      } else {
+        renderCartPage();
+      }
+    }
+
     function saveCheckoutDraft() {
       const getValue = id => document.getElementById(id)?.value.trim() || '';
       sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({
@@ -2694,12 +2764,15 @@
         area: getValue('customerArea'),
         address: getValue('customerAddress'),
         notes: getValue('customerNotes'),
-        payment: document.getElementById('paymentMethod')?.value || 'Cash on Delivery'
+        payment: document.getElementById('paymentMethod')?.value || 'Cash on Delivery',
+        currency: document.querySelector('input[name="checkoutPaymentCurrency"]:checked')?.value
+          || document.querySelector('input[name="cartPaymentCurrency"]:checked')?.value
+          || getCheckoutCurrency()
       }));
     }
 
     function renderCheckoutPage() {
-      const cart = db.get(DB_KEYS.cart, []);
+      const cart = getCurrentCartItems();
       if (!cart.length) {
         renderCartPage();
         return;
@@ -2707,13 +2780,17 @@
       state.currentStorePage = 'checkout';
       const settings = getSettings();
       const checkoutDraft = getCheckoutDraft();
+      const paymentCurrency = getCheckoutCurrency();
       const profileName = currentCustomerUser?.name || checkoutDraft.name || '';
       const profilePhone = currentCustomerUser?.phone || checkoutDraft.phone || '';
       const profileCity = currentCustomerUser?.city || checkoutDraft.city || '';
       const profileArea = checkoutDraft.area || '';
       const profileAddress = checkoutDraft.address || '';
       const profileNotes = checkoutDraft.notes || '';
-      const profilePayment = PAYMENT_METHODS.includes(checkoutDraft.payment)
+      const availablePaymentMethods = paymentCurrency === 'USD'
+        ? ['Cash on Delivery']
+        : PAYMENT_METHODS;
+      const profilePayment = availablePaymentMethods.includes(checkoutDraft.payment)
         ? checkoutDraft.payment
         : 'Cash on Delivery';
       const deliveryZones = getDeliveryZones(settings);
@@ -2764,12 +2841,13 @@
                     <label>Xaafad / Neighborhood</label>
                     ${areaField}
                   </div>
+                  ${renderPaymentCurrencyChoice(paymentCurrency, 'checkout')}
                   <div class="field-group">
                     <label>Payment Method</label>
                     <select id="paymentMethod">
-                      ${PAYMENT_METHODS.map(method => `<option value="${escapeIntegrationValue(method)}" ${method === profilePayment ? 'selected' : ''}>${escapeIntegrationValue(method)}</option>`).join('')}
+                      ${availablePaymentMethods.map(method => `<option value="${escapeIntegrationValue(method)}" ${method === profilePayment ? 'selected' : ''}>${escapeIntegrationValue(method)}</option>`).join('')}
                     </select>
-                    <small style="color:var(--muted);">Lacag-bixinta waxaa gacanta ku xaqiijinaya maamulka. Kaarka Mastercard weli kuma xidhna payment gateway.</small>
+                    <small style="color:var(--muted);">${paymentCurrency === 'USD' ? 'Dollar-ka waxa lagu bixin karaa cash marka dalabka laguu keeno.' : 'Lacag-bixinta waxaa gacanta ku xaqiijinaya maamulka. Kaarka Mastercard weli kuma xidhna payment gateway.'}</small>
                     <div id="paymentInstructions" class="panel" style="margin-top:12px;" aria-live="polite"></div>
                   </div>
                 </div>
@@ -2791,14 +2869,16 @@
               <h3>Order Summary</h3>
               <div style="margin-top:14px;">
                 ${cart.map(item => `
-                  <div class="summary-line"><span>${item.name} x ${item.qty}</span><span>${formatMoney(Number(item.price) * Number(item.qty))}</span></div>
+                  <div class="summary-line"><span>${item.name} x ${item.qty}</span><span>${paymentCurrency === 'USD' && getProductSellingPriceUSD(item) !== null
+                    ? formatUsd(getProductSellingPriceUSD(item) * Number(item.qty))
+                    : formatCurrencyAmount(Number(item.price) * Number(item.qty), paymentCurrency)}</span></div>
                 `).join('')}
-                <div class="summary-line"><span>Subtotal</span><span>${formatMoney(subtotal)}</span></div>
-                <div class="summary-line"><span>Discount</span><span>-${formatMoney(discount)}</span></div>
-                <div class="summary-line"><span>Delivery</span><span id="checkoutDeliveryFee">${delivery === null ? 'Dooro magaalada iyo xaafadda' : formatMoney(delivery)}</span></div>
+                <div class="summary-line"><span>Subtotal</span><span>${formatCurrencyAmount(subtotal, paymentCurrency)}</span></div>
+                <div class="summary-line"><span>Discount</span><span>-${formatCurrencyAmount(discount, paymentCurrency)}</span></div>
+                <div class="summary-line"><span>Delivery</span><span id="checkoutDeliveryFee">${delivery === null ? 'Dooro magaalada iyo xaafadda' : formatCurrencyAmount(delivery, paymentCurrency)}</span></div>
                 <small id="deliveryFeeNote" style="color:var(--muted);"></small>
-                <div class="summary-line"><span>Tax</span><span>${formatMoney(tax)}</span></div>
-                <div class="summary-line total"><span>Grand Total</span><span id="checkoutGrandTotal">${delivery === null ? 'Dooro meesha gaarsiinta' : formatMoney(total)}</span></div>
+                <div class="summary-line"><span>Tax</span><span>${formatCurrencyAmount(tax, paymentCurrency)}</span></div>
+                <div class="summary-line total"><span>Grand Total</span><span id="checkoutGrandTotal">${delivery === null ? 'Dooro meesha gaarsiinta' : formatCurrencyAmount(total, paymentCurrency)}</span></div>
               </div>
             </aside>
           </div>
@@ -2827,13 +2907,13 @@
           noteElement.textContent = '';
           return;
         }
-        deliveryElement.textContent = formatMoney(deliveryFee);
-        totalElement.textContent = formatMoney(Math.max(subtotal + deliveryFee + tax - discount, 0));
+        deliveryElement.textContent = formatCurrencyAmount(deliveryFee, paymentCurrency);
+        totalElement.textContent = formatCurrencyAmount(Math.max(subtotal + deliveryFee + tax - discount, 0), paymentCurrency);
         const neighborhood = findDeliveryNeighborhood(settings, city, area);
         if (neighborhood?.freeDeliveryMinimum !== null && neighborhood?.freeDeliveryMinimum !== undefined) {
           noteElement.textContent = subtotal >= neighborhood.freeDeliveryMinimum
             ? 'Gaarsiintu waa bilaash; dalabku wuxuu gaaray xadka xaafaddan.'
-            : `Gaarsiintu waa bilaash marka alaabtu gaarto ${formatMoney(neighborhood.freeDeliveryMinimum)}.`;
+            : `Gaarsiintu waa bilaash marka alaabtu gaarto ${formatCurrencyAmount(neighborhood.freeDeliveryMinimum, paymentCurrency)}.`;
         } else {
           noteElement.textContent = '';
         }
@@ -2865,6 +2945,12 @@
           });
         });
       }
+      document.querySelectorAll('input[name="checkoutPaymentCurrency"]').forEach(input => {
+        input.addEventListener('change', () => {
+          saveCheckoutDraft();
+          renderCheckoutPage();
+        });
+      });
       document.getElementById('paymentMethod')?.addEventListener('change', saveCheckoutDraft);
       updateCheckoutTotals();
     }
@@ -2877,6 +2963,7 @@
       const area = document.getElementById('customerArea').value.trim();
       const address = document.getElementById('customerAddress').value.trim();
       const paymentMethod = document.getElementById('paymentMethod').value;
+      const paymentCurrency = getCheckoutCurrency();
       saveCheckoutDraft();
 
       if (!name || !phone || !city || !address) {
@@ -2884,13 +2971,18 @@
         return;
       }
 
-      const cart = db.get(DB_KEYS.cart, []);
+      const cart = getCurrentCartItems();
       if (!cart.length) {
         showToast('Your cart is empty.', 'warning');
         return;
       }
 
       const settings = getSettings();
+      const exchangeRate = getCurrentUsdToEtbRate();
+      if (paymentCurrency === 'USD' && (exchangeRate <= 0 || paymentMethod !== 'Cash on Delivery')) {
+        showToast('USD waxaa lagu bixin karaa cash marka la keeno, waxaana loo baahan yahay sarif sax ah.', 'warning');
+        return;
+      }
       const subtotal = cart.reduce((sum, item) => sum + Number(item.price) * Number(item.qty), 0);
       const delivery = getDeliveryFee(subtotal, settings, city, area);
       if (delivery === null) {
@@ -2900,6 +2992,9 @@
       const tax = subtotal * (Number(settings.taxRate || 0) / 100);
       const discounts = cart.reduce((sum, item) => sum + ((Number(item.discount) || 0) / 100) * Number(item.price) * Number(item.qty), 0);
       const total = Math.max(subtotal + delivery + tax - discounts, 0);
+      const paymentAmount = paymentCurrency === 'USD'
+        ? convertEtbToUsd(total, exchangeRate)
+        : total;
 
       if (!supabase) {
         showToast('Dalabka lama diri karin: xiriirka Supabase lama heli karo. Fadlan isku day mar kale.', 'danger');
@@ -2916,6 +3011,9 @@
         address,
         notes: document.getElementById('customerNotes').value.trim(),
         payment: paymentMethod,
+        paymentCurrency,
+        paymentAmount,
+        paymentExchangeRate: exchangeRate,
         amount: total,
         status: 'Pending',
         date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
@@ -2957,7 +3055,14 @@
 
       db.set(DB_KEYS.cart, []);
       updateBadges();
-      renderOrderConfirmation(orderId, savedOrder.payment, phone, savedOrder.paymentStatus);
+      renderOrderConfirmation(
+        orderId,
+        savedOrder.payment,
+        phone,
+        savedOrder.paymentStatus,
+        savedOrder.paymentCurrency || paymentCurrency,
+        Number(savedOrder.paymentAmount ?? paymentAmount)
+      );
       showToast(`Dalabka ${orderId} waa la diiwaangeliyey. Lacag-bixintu weli waa sugaysaa xaqiijin.`, 'success');
       renderAdminDashboard();
     }
@@ -3000,16 +3105,22 @@
       }
     }
 
-    function renderOrderConfirmation(orderId, paymentMethod, phone, paymentStatus) {
+    function renderOrderConfirmation(orderId, paymentMethod, phone, paymentStatus, paymentCurrency = 'ETB', paymentAmount = null) {
       const root = document.getElementById('store-content');
       const paymentInstruction = PAYMENT_INSTRUCTIONS[paymentMethod];
+      const paymentAmountText = paymentAmount === null
+        ? ''
+        : paymentCurrency === 'USD'
+          ? formatUsd(paymentAmount)
+          : formatMoney(paymentAmount);
       root.innerHTML = `
         <div class="page-box" style="text-align:center;">
           <h2 style="color:var(--success);">Order Placed Successfully</h2>
           <p style="font-size:18px; margin:16px 0;">Your order ID is <strong>${orderId}</strong>.</p>
+          ${paymentAmountText ? `<p style="font-size:18px;margin:0 0 16px;">Lacagta aad dooratay: <strong>${paymentAmountText}</strong></p>` : ''}
           ${paymentInstruction
               ? `<div class="panel" style="max-width:520px;margin:0 auto 24px;text-align:left;"><h3>${paymentInstruction.label} Payment</h3><p style="margin-top:10px;">Send the payment to: <strong>${paymentInstruction.account}</strong></p><p style="margin-top:8px;">Reference / description: <strong>${orderId}</strong></p><p id="customerPaymentStatus" style="margin-top:12px;font-weight:700;">${paymentStatusMessage(paymentStatus, paymentMethod)}</p><button id="refreshPaymentStatusButton" class="btn btn-dark" style="margin-top:12px;">Hubi xaqiijinta lacagta</button></div>`
-            : '<p style="margin:16px 0;">Pay when your order is delivered.</p>'}
+            : `<p style="margin:16px 0;">${paymentCurrency === 'USD' ? 'Waxaad dollar-ka cash ku bixinaysaa marka dalabka laguu keeno.' : 'Pay when your order is delivered.'}</p>`}
           <p id="customerOrderStatus">Xaaladda dalabka: Pending</p>
           <div class="timeline" style="display:flex;justify-content:center;gap:24px;flex-wrap:wrap;margin:24px 0;">
             ${['Pending','Confirmed','Processing','Shipped','Delivered'].map((step, idx) => `
@@ -5345,6 +5456,12 @@
           <div data-delivery-neighborhood-list style="margin-top:12px;">
             ${neighborhoods.map(renderDeliveryNeighborhoodField).join('')}
           </div>
+          <div class="field-group" style="margin-top:14px;">
+            <label>Add Many Neighborhoods at Once</label>
+            <textarea data-bulk-neighborhoods rows="4" placeholder="Hodan | 50 | 5000&#10;Jigjiga Yar | 100 |"></textarea>
+            <small>Hal xaafad sadar kasta: Magaca | Delivery Fee | Free Delivery From (ikhtiyaari).</small>
+            <button type="button" class="btn btn-light" style="margin-top:10px;" onclick="addDeliveryNeighborhoodsFromText(this)">Add Neighborhoods from List</button>
+          </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
             <button type="button" class="btn btn-light" onclick="addDeliveryNeighborhoodField(this)">Add Neighborhood</button>
             <button type="button" class="btn btn-danger" onclick="this.closest('[data-delivery-city-row]').remove()">Remove City</button>
@@ -5362,6 +5479,74 @@
       const cityRow = button.closest('[data-delivery-city-row]');
       cityRow.querySelector('[data-delivery-neighborhood-list]')
         .insertAdjacentHTML('beforeend', renderDeliveryNeighborhoodField());
+    }
+
+    function addDeliveryNeighborhoodsFromText(button) {
+      const cityRow = button.closest('[data-delivery-city-row]');
+      const city = cityRow.querySelector('[data-delivery-city-name]').value.trim();
+      const textarea = cityRow.querySelector('[data-bulk-neighborhoods]');
+      const lines = textarea.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      if (!city) {
+        showToast('Marka hore geli magaca magaalada.', 'warning');
+        return;
+      }
+      if (!lines.length) {
+        showToast('Ku qor ugu yaraan hal xaafad liiska.', 'warning');
+        return;
+      }
+
+      const neighborhoodNames = new Set(
+        Array.from(cityRow.querySelectorAll('[data-delivery-neighborhood] [data-neighborhood-name]'))
+          .map(input => input.value.trim().toLocaleLowerCase())
+          .filter(Boolean)
+      );
+      const neighborhoods = [];
+      for (let index = 0; index < lines.length; index += 1) {
+        const parts = lines[index].split('|').map(value => value.trim());
+        if (parts.length < 2 || parts.length > 3) {
+          showToast(`Sadar ${index + 1}: u qor Magaca | Delivery Fee | Free Delivery From (ikhtiyaari).`, 'warning');
+          return;
+        }
+        const [name, feeValue, minimumValue = ''] = parts;
+        const fee = Number(feeValue);
+        const freeDeliveryMinimum = minimumValue ? Number(minimumValue) : null;
+        const nameKey = name.toLocaleLowerCase();
+        if (!name || name.length > 100) {
+          showToast(`Sadar ${index + 1}: geli magac xaafad oo aan ka badnayn 100 xaraf.`, 'warning');
+          return;
+        }
+        if (neighborhoodNames.has(nameKey)) {
+          showToast(`Xaafadda "${name}" ee ${city} way ku jirtaa liiska ama hore ayaa loo daray.`, 'warning');
+          return;
+        }
+        if (!feeValue || !Number.isFinite(fee) || fee < 0) {
+          showToast(`Sadar ${index + 1}: geli delivery fee sax ah oo eber ama ka badan.`, 'warning');
+          return;
+        }
+        if (freeDeliveryMinimum !== null
+            && (!Number.isFinite(freeDeliveryMinimum) || freeDeliveryMinimum < 0)) {
+          showToast(`Sadar ${index + 1}: geli xadka free delivery sax ah ama ka tag madhan.`, 'warning');
+          return;
+        }
+        neighborhoodNames.add(nameKey);
+        neighborhoods.push({ name, fee, freeDeliveryMinimum });
+      }
+
+      const neighborhoodList = cityRow.querySelector('[data-delivery-neighborhood-list]');
+      Array.from(neighborhoodList.querySelectorAll('[data-delivery-neighborhood]')).forEach(row => {
+        const fields = [
+          row.querySelector('[data-neighborhood-name]'),
+          row.querySelector('[data-neighborhood-fee]'),
+          row.querySelector('[data-free-delivery-minimum]')
+        ];
+        if (fields.every(field => !field.value.trim())) row.remove();
+      });
+      neighborhoodList.insertAdjacentHTML(
+        'beforeend',
+        neighborhoods.map(renderDeliveryNeighborhoodField).join('')
+      );
+      textarea.value = '';
+      showToast(`${neighborhoods.length} xaafadood ayaa lagu daray ${city}.`, 'success');
     }
 
     function collectDeliveryZonesFromSettings() {
