@@ -26,6 +26,7 @@ declare
   payment_method text;
   payment_currency text;
   usd_payment_method_enabled boolean := false;
+  usd_payment_methods jsonb := '[]'::jsonb;
   payment_amount numeric := 0;
   exchange_rate numeric := 0;
   delivery_zones jsonb;
@@ -135,6 +136,26 @@ begin
   from public.dojiye_store_data
   where key = 'dojiye_settings';
 
+  if settings_data ->> 'usdPaymentMethodsConfigured' = 'true' then
+    if jsonb_typeof(settings_data -> 'usdPaymentMethods') = 'array' then
+      usd_payment_methods := settings_data -> 'usdPaymentMethods';
+    end if;
+  elsif jsonb_typeof(settings_data -> 'usdPaymentMethods') = 'array' then
+    if jsonb_array_length(settings_data -> 'usdPaymentMethods') > 0 then
+      usd_payment_methods := settings_data -> 'usdPaymentMethods';
+    else
+      usd_payment_methods := jsonb_build_array(
+        jsonb_build_object('name', 'Zaad', 'account', '0636896908', 'enabled', true),
+        jsonb_build_object('name', 'e-Dahab', 'account', '0656896908', 'enabled', true)
+      );
+    end if;
+  else
+    usd_payment_methods := jsonb_build_array(
+      jsonb_build_object('name', 'Zaad', 'account', '0636896908', 'enabled', true),
+      jsonb_build_object('name', 'e-Dahab', 'account', '0656896908', 'enabled', true)
+    );
+  end if;
+
   if payment_currency = 'ETB' then
     if payment_method is null
        or payment_method not in (
@@ -151,13 +172,7 @@ begin
   elsif payment_method <> 'Cash on Delivery' then
     select exists (
       select 1
-      from jsonb_array_elements(
-        case
-          when jsonb_typeof(settings_data -> 'usdPaymentMethods') = 'array'
-            then settings_data -> 'usdPaymentMethods'
-          else '[]'::jsonb
-        end
-      ) as configured_method(value)
+      from jsonb_array_elements(usd_payment_methods) as configured_method(value)
       where btrim(coalesce(configured_method.value ->> 'name', '')) = payment_method
         and btrim(coalesce(configured_method.value ->> 'account', '')) <> ''
         and coalesce(configured_method.value ->> 'enabled', 'true') = 'true'
