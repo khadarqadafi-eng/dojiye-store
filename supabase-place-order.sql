@@ -25,6 +25,7 @@ declare
   order_total numeric := 0;
   payment_method text;
   payment_currency text;
+  usd_payment_method_enabled boolean := false;
   payment_amount numeric := 0;
   exchange_rate numeric := 0;
   delivery_zones jsonb;
@@ -59,23 +60,9 @@ begin
   end if;
 
   payment_method := order_data ->> 'payment';
-  if payment_method is null
-     or payment_method not in (
-       'Cash on Delivery',
-       'E-Birr',
-       'CBE Bank Transfer',
-       'Zaad',
-       'M-Pesa'
-     ) then
-    raise exception 'Selected payment method is not available.';
-  end if;
-
   payment_currency := coalesce(order_data ->> 'paymentCurrency', 'ETB');
   if payment_currency not in ('ETB', 'USD') then
     raise exception 'Selected payment currency is not available.';
-  end if;
-  if payment_currency = 'USD' and payment_method <> 'Cash on Delivery' then
-    raise exception 'USD payment is only available as cash on delivery.';
   end if;
 
   if coalesce(jsonb_typeof(order_data -> 'products'), '') <> 'array'
@@ -147,6 +134,38 @@ begin
   select coalesce(data, '{}'::jsonb) into settings_data
   from public.dojiye_store_data
   where key = 'dojiye_settings';
+
+  if payment_currency = 'ETB' then
+    if payment_method is null
+       or payment_method not in (
+         'Cash on Delivery',
+         'E-Birr',
+         'CBE Bank Transfer',
+         'Zaad',
+         'M-Pesa'
+       ) then
+      raise exception 'Selected payment method is not available.';
+    end if;
+  elsif payment_method is null then
+    raise exception 'Selected payment method is not available.';
+  elsif payment_method <> 'Cash on Delivery' then
+    select exists (
+      select 1
+      from jsonb_array_elements(
+        case
+          when jsonb_typeof(settings_data -> 'usdPaymentMethods') = 'array'
+            then settings_data -> 'usdPaymentMethods'
+          else '[]'::jsonb
+        end
+      ) as configured_method(value)
+      where btrim(coalesce(configured_method.value ->> 'name', '')) = payment_method
+        and btrim(coalesce(configured_method.value ->> 'account', '')) <> ''
+        and coalesce(configured_method.value ->> 'enabled', 'true') = 'true'
+    ) into usd_payment_method_enabled;
+    if not usd_payment_method_enabled then
+      raise exception 'Selected USD payment method is not configured.';
+    end if;
+  end if;
 
   delivery_zones := settings_data -> 'deliveryZones';
   delivery_fee := greatest(coalesce((settings_data ->> 'deliveryFee')::numeric, 0), 0);

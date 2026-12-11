@@ -1713,6 +1713,7 @@
       email: 'info@dojiye.com',
       city: 'Jigjiga, Ethiopia',
       currency: 'ETB',
+      usdPaymentMethods: [],
       deliveryFee: 50,
       deliveryZones: [],
       taxRate: 5,
@@ -1730,6 +1731,58 @@
     };
     const PAYMENT_METHODS = ['Cash on Delivery', 'E-Birr', 'CBE Bank Transfer', 'Zaad', 'M-Pesa'];
     const CHECKOUT_DRAFT_KEY = 'dojiye_checkout_draft';
+
+    function getUsdPaymentMethods(settings = getSettings()) {
+      if (!Array.isArray(settings.usdPaymentMethods)) return [];
+      return settings.usdPaymentMethods.filter(method =>
+        method
+        && method.enabled === true
+        && typeof method.name === 'string'
+        && method.name.trim()
+        && typeof method.account === 'string'
+        && method.account.trim()
+      );
+    }
+
+    function getPaymentInstruction(methodName, currency = 'ETB') {
+      const configuredMethod = currency === 'USD'
+        ? getUsdPaymentMethods().find(method => method.name === methodName)
+        : null;
+      return configuredMethod
+        ? {
+          label: configuredMethod.name,
+          account: configuredMethod.account,
+          instructions: configuredMethod.instructions || ''
+        }
+        : PAYMENT_INSTRUCTIONS[methodName] || null;
+    }
+
+    function parseUsdPaymentMethods(text) {
+      const methods = [];
+      const names = new Set();
+      String(text || '').split(/\r?\n/).forEach((line, index) => {
+        const value = line.trim();
+        if (!value) return;
+        const [rawName, rawAccount, ...rawInstructions] = value.split('|');
+        const name = (rawName || '').trim();
+        const account = (rawAccount || '').trim();
+        const instructions = rawInstructions.join('|').trim();
+        if (!name || !account) {
+          throw new Error(`Habka lacag-bixinta safka ${index + 1}: geli Magaca | Account/Number.`);
+        }
+        if (name.length > 80 || account.length > 160 || instructions.length > 240) {
+          throw new Error(`Xogta habka lacag-bixinta safka ${index + 1} aad bay u dheer tahay.`);
+        }
+        const nameKey = name.toLowerCase();
+        if (nameKey === 'cash on delivery') {
+          throw new Error('Cash on Delivery horay ayuu u diyaar yahay; dooro magac kale.');
+        }
+        if (names.has(nameKey)) throw new Error(`Habka lacag-bixinta "${name}" laba jeer ayuu ku qoran yahay.`);
+        names.add(nameKey);
+        methods.push({ name, account, instructions, enabled: true });
+      });
+      return methods;
+    }
 
     const defaultCategories = [
       { id: 'cat_drinks', name: 'Drinks', image: 'https://images.unsplash.com/photo-1544145945-f90425340c7e?auto=format&fit=crop&w=200&q=80' },
@@ -2788,7 +2841,7 @@
       const profileAddress = checkoutDraft.address || '';
       const profileNotes = checkoutDraft.notes || '';
       const availablePaymentMethods = paymentCurrency === 'USD'
-        ? ['Cash on Delivery']
+        ? ['Cash on Delivery', ...getUsdPaymentMethods(settings).map(method => method.name)]
         : PAYMENT_METHODS;
       const profilePayment = availablePaymentMethods.includes(checkoutDraft.payment)
         ? checkoutDraft.payment
@@ -2847,7 +2900,7 @@
                     <select id="paymentMethod">
                       ${availablePaymentMethods.map(method => `<option value="${escapeIntegrationValue(method)}" ${method === profilePayment ? 'selected' : ''}>${escapeIntegrationValue(method)}</option>`).join('')}
                     </select>
-                    <small style="color:var(--muted);">${paymentCurrency === 'USD' ? 'Dollar-ka waxa lagu bixin karaa cash marka dalabka laguu keeno.' : 'Lacag-bixinta waxaa gacanta ku xaqiijinaya maamulka. Kaarka Mastercard weli kuma xidhna payment gateway.'}</small>
+                    <small style="color:var(--muted);">${paymentCurrency === 'USD' ? 'Dooro cash marka la keeno ama habka dollar-ka ee Admin-ku dejiyey. Lacag-dirista gacanta ayaa loo xaqiijinayaa.' : 'Lacag-bixinta waxaa gacanta ku xaqiijinaya maamulka. Kaarka Mastercard weli kuma xidhna payment gateway.'}</small>
                     <div id="paymentInstructions" class="panel" style="margin-top:12px;" aria-live="polite"></div>
                   </div>
                 </div>
@@ -2886,10 +2939,10 @@
       `;
       const paymentSelect = document.getElementById('paymentMethod');
       const updatePaymentInstructions = () => {
-        const instruction = PAYMENT_INSTRUCTIONS[paymentSelect.value];
+        const instruction = getPaymentInstruction(paymentSelect.value, paymentCurrency);
         const container = document.getElementById('paymentInstructions');
         container.innerHTML = instruction
-          ? `<strong>${instruction.label}</strong><p style="margin-top:8px;">Account / number: <strong>${instruction.account}</strong></p><small>Marka dalabku kuu soo baxo, ku qor order ID-ga faahfaahinta lacag-dirista. Sug xaqiijinta maamulka ka hor intaadan u qaadan in lacagtu noo soo gaadhay.</small>`
+          ? `<strong>${escapeIntegrationValue(instruction.label)}</strong><p style="margin-top:8px;">Account / number: <strong>${escapeIntegrationValue(instruction.account)}</strong></p>${instruction.instructions ? `<p style="margin-top:8px;">${escapeIntegrationValue(instruction.instructions)}</p>` : ''}<small>Marka dalabku kuu soo baxo, ku qor order ID-ga faahfaahinta lacag-dirista. Sug xaqiijinta maamulka ka hor intaadan u qaadan in lacagtu noo soo gaadhay.</small>`
           : '<strong>Cash on Delivery</strong><p style="margin-top:8px;">Lacagta waxaad bixinaysaa marka dalabka laguu keeno.</p>';
       };
       paymentSelect.addEventListener('change', updatePaymentInstructions);
@@ -2979,8 +3032,10 @@
 
       const settings = getSettings();
       const exchangeRate = getCurrentUsdToEtbRate();
-      if (paymentCurrency === 'USD' && (exchangeRate <= 0 || paymentMethod !== 'Cash on Delivery')) {
-        showToast('USD waxaa lagu bixin karaa cash marka la keeno, waxaana loo baahan yahay sarif sax ah.', 'warning');
+      const usdPaymentMethodAvailable = paymentMethod === 'Cash on Delivery'
+        || getUsdPaymentMethods(settings).some(method => method.name === paymentMethod);
+      if (paymentCurrency === 'USD' && (exchangeRate <= 0 || !usdPaymentMethodAvailable)) {
+        showToast('Habka lacag-bixinta USD lama heli karo ama sarifka maanta ma jiro.', 'warning');
         return;
       }
       const subtotal = cart.reduce((sum, item) => sum + Number(item.price) * Number(item.qty), 0);
@@ -3107,7 +3162,7 @@
 
     function renderOrderConfirmation(orderId, paymentMethod, phone, paymentStatus, paymentCurrency = 'ETB', paymentAmount = null) {
       const root = document.getElementById('store-content');
-      const paymentInstruction = PAYMENT_INSTRUCTIONS[paymentMethod];
+      const paymentInstruction = getPaymentInstruction(paymentMethod, paymentCurrency);
       const paymentAmountText = paymentAmount === null
         ? ''
         : paymentCurrency === 'USD'
@@ -5788,6 +5843,11 @@
             </div>
             <button type="button" class="btn btn-light" style="margin-top:12px;" onclick="addDeliveryCityField()">Add City</button>
           </div>
+          <div class="field-group" style="margin-top:18px;">
+            <label>USD Payment Methods</label>
+            <small style="color:var(--muted);">Hal hab saf kasta ku qor: Magaca | Account/Number | Tilmaamo (ikhtiyaari). Tusaale: Zaad | 0631234567 | Ku qor order ID-ga faahfaahinta. Hababkan waxay u muuqanayaan macaamiisha doorta Dollar.</small>
+            <textarea id="settingUsdPaymentMethods" rows="5" maxlength="5000" placeholder="Zaad | 0631234567 | Ku qor order ID-ga faahfaahinta&#10;eDahab | 0651234567 | Lacagta ku dir USD">${getUsdPaymentMethods(settings).map(method => escapeIntegrationValue(`${method.name} | ${method.account} | ${method.instructions || ''}`)).join('\n')}</textarea>
+          </div>
           <div style="margin-top:18px;"><button class="btn btn-primary" onclick="saveSettings()">Save Settings</button></div>
         </div>
         <div class="widget" style="margin-top:20px;">
@@ -5929,6 +5989,7 @@
         if (heroFile) settings.heroImage = await readImageFile(heroFile, 1600);
         settings.deliveryFee = Number(document.getElementById('settingDeliveryFee').value || settings.deliveryFee);
         settings.deliveryZones = collectDeliveryZonesFromSettings();
+        settings.usdPaymentMethods = parseUsdPaymentMethods(document.getElementById('settingUsdPaymentMethods').value);
         settings.taxRate = Number(document.getElementById('settingTaxRate').value || settings.taxRate);
         settings.lowStockThreshold = Number(document.getElementById('settingLowStock').value || settings.lowStockThreshold);
         settings.storeDescription = document.getElementById('settingDescription').value.trim() || settings.storeDescription;
