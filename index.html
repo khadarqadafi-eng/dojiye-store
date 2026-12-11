@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -4444,24 +4444,84 @@
       const customers = db.get(DB_KEYS.customers, defaultCustomers);
       document.getElementById('admin-content').innerHTML = `
         <div class="table-wrap">
-          <div class="table-panel-header"><h3>Customers Management</h3></div>
+          <div class="table-panel-header">
+            <h3>Customers Management</h3>
+            <button class="btn btn-primary btn-small" onclick="openCustomerModal()">+ Add Customer</button>
+          </div>
           <table class="admin-table">
-            <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Orders</th><th>Spent</th><th>Status</th></tr></thead>
+            <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Orders</th><th>Spent</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               ${customers.map(customer => `
                 <tr>
-                  <td>${customer.name}</td>
-                  <td>${customer.phone}</td>
-                  <td>${customer.email}</td>
+                  <td>${escapeIntegrationValue(customer.name)}</td>
+                  <td>${escapeIntegrationValue(customer.phone)}</td>
+                  <td>${escapeIntegrationValue(customer.email)}</td>
                   <td>${customer.ordersCount || 0}</td>
                   <td>${formatMoney(customer.totalSpent || 0)}</td>
                   <td><span class="status-pill status-${String(customer.status).toLowerCase() === 'active' ? 'visible' : 'cancelled'}">${customer.status}</span></td>
+                  <td>
+                    <button class="btn btn-small btn-primary" onclick="openCustomerModal('${escapeIntegrationValue(customer.id)}')">Edit</button>
+                    <button class="btn btn-small btn-danger" onclick="deleteCustomer('${escapeIntegrationValue(customer.id)}')">Delete</button>
+                  </td>
                 </tr>
-              `).join('')}
+              `).join('') || '<tr><td colspan="7">No customers yet.</td></tr>'}
             </tbody>
           </table>
         </div>
       `;
+    }
+
+    function openCustomerModal(customerId = '') {
+      const customers = db.get(DB_KEYS.customers, defaultCustomers);
+      const customer = customerId ? customers.find(item => item.id === customerId) : null;
+      openModal(`
+        <button class="modal-close" onclick="closeModal()"><i class="fa-solid fa-xmark"></i></button>
+        <h2>${customer ? 'Edit Customer' : 'Add Customer'}</h2>
+        <form onsubmit="saveCustomer(event, '${customerId}')" class="form-grid" style="margin-top:16px;">
+          <div class="field-group"><label>Name</label><input id="customerManagementName" required maxlength="100" value="${escapeIntegrationValue(customer?.name || '')}"></div>
+          <div class="field-group"><label>Phone</label><input id="customerManagementPhone" required maxlength="40" value="${escapeIntegrationValue(customer?.phone || '')}"></div>
+          <div class="field-group"><label>Email</label><input id="customerManagementEmail" type="email" maxlength="160" value="${escapeIntegrationValue(customer?.email || '')}"></div>
+          <div class="field-group"><label>City</label><input id="customerManagementCity" maxlength="100" value="${escapeIntegrationValue(customer?.city || '')}"></div>
+          <div class="field-group"><label>Orders</label><input id="customerManagementOrders" type="number" min="0" value="${Number(customer?.ordersCount || 0)}"></div>
+          <div class="field-group"><label>Total spent</label><input id="customerManagementSpent" type="number" min="0" step="0.01" value="${Number(customer?.totalSpent || 0)}"></div>
+          <div class="field-group"><label>Status</label><select id="customerManagementStatus"><option ${customer?.status === 'Active' ? 'selected' : ''}>Active</option><option ${customer?.status === 'Inactive' ? 'selected' : ''}>Inactive</option></select></div>
+          <div style="grid-column:1/-1;"><button class="btn btn-primary" type="submit">${customer ? 'Save Changes' : 'Add Customer'}</button></div>
+        </form>
+      `);
+    }
+
+    function saveCustomer(event, customerId = '') {
+      event.preventDefault();
+      const customers = db.get(DB_KEYS.customers, defaultCustomers);
+      const existing = customerId ? customers.find(item => item.id === customerId) : null;
+      const nextCustomer = {
+        id: customerId || uid('cust'),
+        name: document.getElementById('customerManagementName').value.trim(),
+        phone: document.getElementById('customerManagementPhone').value.trim(),
+        email: document.getElementById('customerManagementEmail').value.trim(),
+        city: document.getElementById('customerManagementCity').value.trim(),
+        ordersCount: Math.max(Number(document.getElementById('customerManagementOrders').value) || 0, 0),
+        totalSpent: Math.max(Number(document.getElementById('customerManagementSpent').value) || 0, 0),
+        status: document.getElementById('customerManagementStatus').value,
+        lastOrder: existing?.lastOrder || ''
+      };
+      if (customerId) {
+        const index = customers.findIndex(item => item.id === customerId);
+        if (index > -1) customers[index] = nextCustomer;
+      } else {
+        customers.push(nextCustomer);
+      }
+      db.set(DB_KEYS.customers, customers);
+      closeModal();
+      renderAdminCustomers();
+      showToast(customerId ? 'Customer updated.' : 'Customer added.', 'success');
+    }
+
+    function deleteCustomer(customerId) {
+      if (!confirm('Delete this customer?')) return;
+      db.set(DB_KEYS.customers, db.get(DB_KEYS.customers, defaultCustomers).filter(customer => customer.id !== customerId));
+      renderAdminCustomers();
+      showToast('Customer deleted.', 'success');
     }
 
     function renderAdminCoupons() {
@@ -5304,24 +5364,81 @@
       const payments = db.get(DB_KEYS.payments, defaultPayments);
       document.getElementById('admin-content').innerHTML = `
         <div class="table-wrap">
-          <div class="table-panel-header"><h3>Payment Management</h3></div>
+          <div class="table-panel-header">
+            <h3>Payment Management</h3>
+            <button class="btn btn-primary btn-small" onclick="openPaymentModal()">+ Add Payment</button>
+          </div>
           <table class="admin-table">
-            <thead><tr><th>Payment ID</th><th>Order</th><th>Customer</th><th>Amount</th><th>Method</th><th>Status</th></tr></thead>
+            <thead><tr><th>Payment ID</th><th>Order</th><th>Customer</th><th>Amount</th><th>Method</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               ${payments.map(payment => `
                 <tr>
-                  <td>${payment.id}</td>
-                  <td>${payment.orderId}</td>
-                  <td>${payment.customer}</td>
+                  <td>${escapeIntegrationValue(payment.id)}</td>
+                  <td>${escapeIntegrationValue(payment.orderId)}</td>
+                  <td>${escapeIntegrationValue(payment.customer)}</td>
                   <td>${formatMoney(payment.amount)}</td>
-                  <td>${payment.method}</td>
+                  <td>${escapeIntegrationValue(payment.method)}</td>
                   <td><span class="status-pill status-${String(payment.status).toLowerCase()}">${payment.status}</span></td>
+                  <td>
+                    <button class="btn btn-small btn-primary" onclick="openPaymentModal('${escapeIntegrationValue(payment.id)}')">Edit</button>
+                    <button class="btn btn-small btn-danger" onclick="deletePayment('${escapeIntegrationValue(payment.id)}')">Delete</button>
+                  </td>
                 </tr>
-              `).join('')}
+              `).join('') || '<tr><td colspan="7">No payments yet.</td></tr>'}
             </tbody>
           </table>
         </div>
       `;
+    }
+
+    function openPaymentModal(paymentId = '') {
+      const payments = db.get(DB_KEYS.payments, defaultPayments);
+      const payment = paymentId ? payments.find(item => item.id === paymentId) : null;
+      openModal(`
+        <button class="modal-close" onclick="closeModal()"><i class="fa-solid fa-xmark"></i></button>
+        <h2>${payment ? 'Edit Payment' : 'Add Payment'}</h2>
+        <form onsubmit="savePayment(event, '${paymentId}')" class="form-grid" style="margin-top:16px;">
+          <div class="field-group"><label>Payment ID</label><input id="paymentManagementId" required maxlength="40" value="${escapeIntegrationValue(payment?.id || `pay_${Date.now()}`)}"></div>
+          <div class="field-group"><label>Order ID</label><input id="paymentManagementOrder" required maxlength="40" value="${escapeIntegrationValue(payment?.orderId || '')}"></div>
+          <div class="field-group"><label>Customer</label><input id="paymentManagementCustomer" required maxlength="100" value="${escapeIntegrationValue(payment?.customer || '')}"></div>
+          <div class="field-group"><label>Amount</label><input id="paymentManagementAmount" type="number" min="0" step="0.01" required value="${Number(payment?.amount || 0)}"></div>
+          <div class="field-group"><label>Method</label><select id="paymentManagementMethod"><option ${payment?.method === 'Cash on Delivery' ? 'selected' : ''}>Cash on Delivery</option><option ${payment?.method === 'E-Birr' ? 'selected' : ''}>E-Birr</option><option ${payment?.method === 'CBE' ? 'selected' : ''}>CBE</option><option ${payment?.method === 'Zaad' ? 'selected' : ''}>Zaad</option><option ${payment?.method === 'M-Pesa' ? 'selected' : ''}>M-Pesa</option><option ${payment?.method === 'Card' ? 'selected' : ''}>Card</option></select></div>
+          <div class="field-group"><label>Status</label><select id="paymentManagementStatus"><option ${payment?.status === 'Pending' ? 'selected' : ''}>Pending</option><option ${payment?.status === 'Paid' ? 'selected' : ''}>Paid</option><option ${payment?.status === 'Received' ? 'selected' : ''}>Received</option><option ${payment?.status === 'Confirmed' ? 'selected' : ''}>Confirmed</option><option ${payment?.status === 'Failed' ? 'selected' : ''}>Failed</option></select></div>
+          <div style="grid-column:1/-1;"><button class="btn btn-primary" type="submit">${payment ? 'Save Changes' : 'Add Payment'}</button></div>
+        </form>
+      `);
+    }
+
+    function savePayment(event, paymentId = '') {
+      event.preventDefault();
+      const payments = db.get(DB_KEYS.payments, defaultPayments);
+      const existing = paymentId ? payments.find(item => item.id === paymentId) : null;
+      const nextPayment = {
+        id: document.getElementById('paymentManagementId').value.trim(),
+        orderId: document.getElementById('paymentManagementOrder').value.trim(),
+        customer: document.getElementById('paymentManagementCustomer').value.trim(),
+        amount: Math.max(Number(document.getElementById('paymentManagementAmount').value) || 0, 0),
+        method: document.getElementById('paymentManagementMethod').value,
+        status: document.getElementById('paymentManagementStatus').value,
+        date: existing?.date || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+      };
+      if (paymentId) {
+        const index = payments.findIndex(item => item.id === paymentId);
+        if (index > -1) payments[index] = nextPayment;
+      } else {
+        payments.push(nextPayment);
+      }
+      db.set(DB_KEYS.payments, payments);
+      closeModal();
+      renderAdminPayments();
+      showToast(paymentId ? 'Payment updated.' : 'Payment added.', 'success');
+    }
+
+    function deletePayment(paymentId) {
+      if (!confirm('Delete this payment record?')) return;
+      db.set(DB_KEYS.payments, db.get(DB_KEYS.payments, defaultPayments).filter(payment => payment.id !== paymentId));
+      renderAdminPayments();
+      showToast('Payment deleted.', 'success');
     }
 
     function renderAdminDeliveries() {
@@ -5329,24 +5446,82 @@
       const deliveries = db.get(DB_KEYS.deliveries, defaultDeliveries);
       document.getElementById('admin-content').innerHTML = `
         <div class="table-wrap">
-          <div class="table-panel-header"><h3>Delivery Management</h3></div>
+          <div class="table-panel-header">
+            <h3>Delivery Management</h3>
+            <button class="btn btn-primary btn-small" onclick="openDeliveryModal()">+ Add Delivery</button>
+          </div>
           <table class="admin-table">
-            <thead><tr><th>Order</th><th>Customer</th><th>Phone</th><th>Address</th><th>Driver</th><th>Status</th></tr></thead>
+            <thead><tr><th>Order</th><th>Customer</th><th>Phone</th><th>Address</th><th>Driver</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               ${deliveries.map(delivery => `
                 <tr>
-                  <td>${delivery.orderId}</td>
-                  <td>${delivery.customer}</td>
-                  <td>${delivery.phone}</td>
-                  <td>${delivery.address}</td>
-                  <td>${delivery.driver}</td>
+                  <td>${escapeIntegrationValue(delivery.orderId)}</td>
+                  <td>${escapeIntegrationValue(delivery.customer)}</td>
+                  <td>${escapeIntegrationValue(delivery.phone)}</td>
+                  <td>${escapeIntegrationValue(delivery.address)}</td>
+                  <td>${escapeIntegrationValue(delivery.driver)}</td>
                   <td><span class="status-pill status-${String(delivery.status).toLowerCase().replace(/\s+/g, '-')}">${delivery.status}</span></td>
+                  <td>
+                    <button class="btn btn-small btn-primary" onclick="openDeliveryModal('${escapeIntegrationValue(delivery.id)}')">Edit</button>
+                    <button class="btn btn-small btn-danger" onclick="deleteDelivery('${escapeIntegrationValue(delivery.id)}')">Delete</button>
+                  </td>
                 </tr>
-              `).join('')}
+              `).join('') || '<tr><td colspan="7">No deliveries yet.</td></tr>'}
             </tbody>
           </table>
         </div>
       `;
+    }
+
+    function openDeliveryModal(deliveryId = '') {
+      const deliveries = db.get(DB_KEYS.deliveries, defaultDeliveries);
+      const delivery = deliveryId ? deliveries.find(item => item.id === deliveryId) : null;
+      openModal(`
+        <button class="modal-close" onclick="closeModal()"><i class="fa-solid fa-xmark"></i></button>
+        <h2>${delivery ? 'Edit Delivery' : 'Add Delivery'}</h2>
+        <form onsubmit="saveDelivery(event, '${deliveryId}')" class="form-grid" style="margin-top:16px;">
+          <div class="field-group"><label>Order ID</label><input id="deliveryManagementOrder" required maxlength="40" value="${escapeIntegrationValue(delivery?.orderId || '')}"></div>
+          <div class="field-group"><label>Customer</label><input id="deliveryManagementCustomer" required maxlength="100" value="${escapeIntegrationValue(delivery?.customer || '')}"></div>
+          <div class="field-group"><label>Phone</label><input id="deliveryManagementPhone" required maxlength="40" value="${escapeIntegrationValue(delivery?.phone || '')}"></div>
+          <div class="field-group"><label>Address</label><input id="deliveryManagementAddress" required maxlength="300" value="${escapeIntegrationValue(delivery?.address || '')}"></div>
+          <div class="field-group"><label>Driver</label><input id="deliveryManagementDriver" maxlength="100" value="${escapeIntegrationValue(delivery?.driver || '')}"></div>
+          <div class="field-group"><label>Status</label><select id="deliveryManagementStatus"><option ${delivery?.status === 'Preparing' ? 'selected' : ''}>Preparing</option><option ${delivery?.status === 'Out for Delivery' ? 'selected' : ''}>Out for Delivery</option><option ${delivery?.status === 'Delivered' ? 'selected' : ''}>Delivered</option><option ${delivery?.status === 'Cancelled' ? 'selected' : ''}>Cancelled</option></select></div>
+          <div style="grid-column:1/-1;"><button class="btn btn-primary" type="submit">${delivery ? 'Save Changes' : 'Add Delivery'}</button></div>
+        </form>
+      `);
+    }
+
+    function saveDelivery(event, deliveryId = '') {
+      event.preventDefault();
+      const deliveries = db.get(DB_KEYS.deliveries, defaultDeliveries);
+      const existing = deliveryId ? deliveries.find(item => item.id === deliveryId) : null;
+      const nextDelivery = {
+        id: deliveryId || uid('del'),
+        orderId: document.getElementById('deliveryManagementOrder').value.trim(),
+        customer: document.getElementById('deliveryManagementCustomer').value.trim(),
+        phone: document.getElementById('deliveryManagementPhone').value.trim(),
+        address: document.getElementById('deliveryManagementAddress').value.trim(),
+        driver: document.getElementById('deliveryManagementDriver').value.trim(),
+        status: document.getElementById('deliveryManagementStatus').value,
+        date: existing?.date || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+      };
+      if (deliveryId) {
+        const index = deliveries.findIndex(item => item.id === deliveryId);
+        if (index > -1) deliveries[index] = nextDelivery;
+      } else {
+        deliveries.push(nextDelivery);
+      }
+      db.set(DB_KEYS.deliveries, deliveries);
+      closeModal();
+      renderAdminDeliveries();
+      showToast(deliveryId ? 'Delivery updated.' : 'Delivery added.', 'success');
+    }
+
+    function deleteDelivery(deliveryId) {
+      if (!confirm('Delete this delivery record?')) return;
+      db.set(DB_KEYS.deliveries, db.get(DB_KEYS.deliveries, defaultDeliveries).filter(delivery => delivery.id !== deliveryId));
+      renderAdminDeliveries();
+      showToast('Delivery deleted.', 'success');
     }
 
     function renderAdminStockAlerts() {
