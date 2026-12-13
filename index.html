@@ -3265,7 +3265,7 @@
             </div>
             <div class="panel" style="margin-top:20px;">
               <h3>Recent Orders</h3>
-              ${ordersUnavailable ? '<div class="empty-state" style="margin-top:14px;">Dalabyada lama soo shubi karin. Maamulka ha hubiyo RPC-ga get_my_dojiye_orders ee Supabase.</div>' : orderHistory.length ? `<table class="data-table" style="margin-top:14px;"><thead><tr><th>Order</th><th>Date</th><th>Status</th><th>Amount</th></tr></thead><tbody>${orderHistory.slice(0,5).map(order => `<tr><td>${escapeIntegrationValue(order.id)}</td><td>${escapeIntegrationValue(order.date)}</td><td><span class="status-pill status-${String(order.status).toLowerCase()}">${escapeIntegrationValue(order.status)}</span></td><td>${formatMoney(order.amount)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state" style="margin-top:14px;">No orders yet.</div>'}
+              ${ordersUnavailable ? '<div class="empty-state" style="margin-top:14px;">Dalabyada lama soo shubi karin. Maamulka ha hubiyo RPC-ga get_my_dojiye_orders ee Supabase.</div>' : orderHistory.length ? `<table class="data-table" style="margin-top:14px;"><thead><tr><th>Order</th><th>Date</th><th>Status</th><th>Amount</th></tr></thead><tbody>${orderHistory.slice(0,5).map(order => `<tr><td>${escapeIntegrationValue(order.id)}</td><td>${escapeIntegrationValue(order.date)}</td><td><span class="status-pill status-${String(order.status).toLowerCase()}">${escapeIntegrationValue(order.status)}</span></td><td>${formatOrderPaymentAmount(order)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state" style="margin-top:14px;">No orders yet.</div>'}
             </div>
           </div>
         `;
@@ -3410,7 +3410,7 @@
       root.innerHTML = `
         <div class="page-box">
           <h2>My Orders</h2>
-          ${customerOrders.length ? `<table class="data-table"><thead><tr><th>Order ID</th><th>Date</th><th>Status</th><th>Amount</th><th>Action</th></tr></thead><tbody>${customerOrders.map(order => `<tr><td>${escapeIntegrationValue(order.id)}</td><td>${escapeIntegrationValue(order.date)}</td><td><span class="status-pill status-${String(order.status).toLowerCase()}">${escapeIntegrationValue(order.status)}</span></td><td>${formatMoney(order.amount)}</td><td><button class="btn btn-small btn-dark" onclick="viewOrderDetails('${escapeIntegrationValue(order.id)}')">View</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">No previous orders found.</div>'}
+          ${customerOrders.length ? `<table class="data-table"><thead><tr><th>Order ID</th><th>Date</th><th>Status</th><th>Amount</th><th>Action</th></tr></thead><tbody>${customerOrders.map(order => `<tr><td>${escapeIntegrationValue(order.id)}</td><td>${escapeIntegrationValue(order.date)}</td><td><span class="status-pill status-${String(order.status).toLowerCase()}">${escapeIntegrationValue(order.status)}</span></td><td>${formatOrderPaymentAmount(order)}</td><td><button class="btn btn-small btn-dark" onclick="viewOrderDetails('${escapeIntegrationValue(order.id)}')">View</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">No previous orders found.</div>'}
         </div>
       `;
     }
@@ -3429,7 +3429,7 @@
           <div class="field-group"><label>Address</label><input value="${escapeIntegrationValue(order.address || '')}" readonly /></div>
           <div class="field-group"><label>Status</label><input value="${escapeIntegrationValue(order.status)}" readonly /></div>
           <div class="field-group"><label>Payment</label><input value="${escapeIntegrationValue(order.payment || '')}" readonly /></div>
-          <div class="field-group"><label>Total</label><input value="${formatMoney(order.amount)}" readonly /></div>
+          <div class="field-group"><label>Total</label><input value="${formatOrderPaymentAmount(order)}" readonly /></div>
         </div>
         <div style="margin-top:16px;">
           <h3>Products</h3>
@@ -3639,7 +3639,8 @@
     function isOrderPaymentReceived(order) {
       const status = String(order?.paymentStatus || '').trim().toLowerCase();
       const orderStatus = String(order?.status || '').trim().toLowerCase();
-      return ['paid', 'received', 'confirmed'].includes(status) && orderStatus !== 'cancelled';
+      return ['paid', 'received', 'confirmed'].includes(status)
+        && !['cancelled', 'canceled'].includes(orderStatus);
     }
 
     function getOrderPaymentDate(order) {
@@ -4385,7 +4386,7 @@
                   <td>${escapeIntegrationValue(order.phone || 'N/A')}</td>
                   <td>${escapeIntegrationValue(order.date)}</td>
                   <td>${order.items || 0}</td>
-                  <td>${formatMoney(order.amount)}</td>
+                  <td>${formatOrderPaymentAmount(order)}</td>
                   <td><span class="status-pill status-${escapeIntegrationValue(String(order.status).toLowerCase())}">${escapeIntegrationValue(order.status)}</span></td>
                   <td><div class="cell-actions"><button class="icon-action view" onclick="viewAdminOrder('${order.id}')"><i class="fa-solid fa-eye"></i></button><button class="icon-action edit" onclick="changeOrderStatusDialog('${order.id}')"><i class="fa-solid fa-pen"></i></button></div></td>
                 </tr>
@@ -4394,6 +4395,19 @@
           </table>
         </div>
       `;
+    }
+
+    function formatOrderPaymentAmount(order) {
+      if (order.paymentCurrency === 'USD') {
+        const paymentAmount = Number(order.paymentAmount);
+        if (Number.isFinite(paymentAmount) && paymentAmount >= 0) return formatUsd(paymentAmount);
+        const exchangeRate = Number(order.paymentExchangeRate);
+        if (Number.isFinite(exchangeRate) && exchangeRate > 0) {
+          const convertedAmount = convertEtbToUsd(Number(order.amount), exchangeRate);
+          if (convertedAmount !== null) return formatUsd(convertedAmount);
+        }
+      }
+      return formatMoney(order.amount);
     }
 
     async function readPrivateOrderFulfillment(orderId) {
@@ -4654,9 +4668,16 @@
         statuses[status] = (statuses[status] || 0) + 1;
         return statuses;
       }, {});
-      const categories = products.reduce((totals, product) => {
-        const category = product.category || 'Other';
-        totals[category] = (totals[category] || 0) + 1;
+      const productCategories = new Map(
+        products.map(product => [String(product.id), product.category || 'Other'])
+      );
+      const categories = receivedOrders.reduce((totals, order) => {
+        (Array.isArray(order.products) ? order.products : []).forEach(item => {
+          const quantity = Number(item.qty);
+          if (!Number.isFinite(quantity) || quantity <= 0) return;
+          const category = item.category || productCategories.get(String(item.id)) || 'Other';
+          totals[category] = (totals[category] || 0) + quantity;
+        });
         return totals;
       }, {});
       const topCategories = Object.entries(categories).sort((a, b) => b[1] - a[1]).slice(0, 5);
@@ -4742,11 +4763,11 @@
             </div>
           </div>
           <div class="widget">
-            <div class="widget-header"><h3>Product Categories</h3></div>
+            <div class="widget-header"><h3>Items Ordered by Category</h3></div>
             <div class="list-slim">
-              ${topCategories.length ? topCategories.map(([category, count]) => `<div class="list-row"><span>${category}</span><strong>${count} products</strong></div>`).join('') : '<div class="empty-state">No product data yet.</div>'}
+              ${topCategories.length ? topCategories.map(([category, count]) => `<div class="list-row"><span>${escapeIntegrationValue(category)}</span><strong>${count} items ordered</strong></div>`).join('') : '<div class="empty-state">No ordered items yet.</div>'}
             </div>
-            <small style="display:block;margin-top:8px;color:var(--muted);">Category counts are products in the catalog, not sales by category.</small>
+            <small style="display:block;margin-top:8px;color:var(--muted);">Only quantities from orders with confirmed payment are counted.</small>
           </div>
         </div>
         <div class="widget">
@@ -5697,8 +5718,8 @@
           </div>
           <div class="field-group" style="margin-top:14px;">
             <label>Add Many Neighborhoods at Once</label>
-            <textarea data-bulk-neighborhoods rows="4" placeholder="Hodan | 50 | 5000&#10;Jigjiga Yar | 100 |"></textarea>
-            <small>Hal xaafad sadar kasta: Magaca | Delivery Fee | Free Delivery From (ikhtiyaari).</small>
+            <textarea data-bulk-neighborhoods rows="4" placeholder="Hodan&#10;Jigjiga Yar&#10;Ama: Hodan | 50 | 5000"></textarea>
+            <small>Magac kasta sadar cusub ama comma ku kala saar; waxay qaadanayaan default delivery fee-ga. Qiime gaar ah: Magaca | Delivery Fee | Free Delivery From (ikhtiyaari).</small>
             <button type="button" class="btn btn-light" style="margin-top:10px;" onclick="addDeliveryNeighborhoodsFromText(this)">Add Neighborhoods from List</button>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
@@ -5725,6 +5746,7 @@
       const city = cityRow.querySelector('[data-delivery-city-name]').value.trim();
       const textarea = cityRow.querySelector('[data-bulk-neighborhoods]');
       const lines = textarea.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      const defaultFee = Number(getSettings().deliveryFee);
       if (!city) {
         showToast('Marka hore geli magaca magaalada.', 'warning');
         return;
@@ -5740,35 +5762,44 @@
           .filter(Boolean)
       );
       const neighborhoods = [];
+      if (!Number.isFinite(defaultFee) || defaultFee < 0) {
+        showToast('Geli default delivery fee sax ah qaybta Settings.', 'warning');
+        return;
+      }
       for (let index = 0; index < lines.length; index += 1) {
-        const parts = lines[index].split('|').map(value => value.trim());
-        if (parts.length < 2 || parts.length > 3) {
-          showToast(`Sadar ${index + 1}: u qor Magaca | Delivery Fee | Free Delivery From (ikhtiyaari).`, 'warning');
-          return;
+        const line = lines[index];
+        const entries = line.includes('|')
+          ? [line.split('|').map(value => value.trim())]
+          : line.split(',').map(name => [name.trim(), String(defaultFee), '']).filter(([name]) => name);
+        for (const parts of entries) {
+          if (parts.length < 2 || parts.length > 3) {
+            showToast(`Sadar ${index + 1}: u qor Magaca | Delivery Fee | Free Delivery From (ikhtiyaari).`, 'warning');
+            return;
+          }
+          const [name, feeValue, minimumValue = ''] = parts;
+          const fee = Number(feeValue);
+          const freeDeliveryMinimum = minimumValue ? Number(minimumValue) : null;
+          const nameKey = name.toLocaleLowerCase();
+          if (!name || name.length > 100) {
+            showToast(`Sadar ${index + 1}: geli magac xaafad oo aan ka badnayn 100 xaraf.`, 'warning');
+            return;
+          }
+          if (neighborhoodNames.has(nameKey)) {
+            showToast(`Xaafadda "${name}" ee ${city} way ku jirtaa liiska ama hore ayaa loo daray.`, 'warning');
+            return;
+          }
+          if (!feeValue || !Number.isFinite(fee) || fee < 0) {
+            showToast(`Sadar ${index + 1}: geli delivery fee sax ah oo eber ama ka badan.`, 'warning');
+            return;
+          }
+          if (freeDeliveryMinimum !== null
+              && (!Number.isFinite(freeDeliveryMinimum) || freeDeliveryMinimum < 0)) {
+            showToast(`Sadar ${index + 1}: geli xadka free delivery sax ah ama ka tag madhan.`, 'warning');
+            return;
+          }
+          neighborhoodNames.add(nameKey);
+          neighborhoods.push({ name, fee, freeDeliveryMinimum });
         }
-        const [name, feeValue, minimumValue = ''] = parts;
-        const fee = Number(feeValue);
-        const freeDeliveryMinimum = minimumValue ? Number(minimumValue) : null;
-        const nameKey = name.toLocaleLowerCase();
-        if (!name || name.length > 100) {
-          showToast(`Sadar ${index + 1}: geli magac xaafad oo aan ka badnayn 100 xaraf.`, 'warning');
-          return;
-        }
-        if (neighborhoodNames.has(nameKey)) {
-          showToast(`Xaafadda "${name}" ee ${city} way ku jirtaa liiska ama hore ayaa loo daray.`, 'warning');
-          return;
-        }
-        if (!feeValue || !Number.isFinite(fee) || fee < 0) {
-          showToast(`Sadar ${index + 1}: geli delivery fee sax ah oo eber ama ka badan.`, 'warning');
-          return;
-        }
-        if (freeDeliveryMinimum !== null
-            && (!Number.isFinite(freeDeliveryMinimum) || freeDeliveryMinimum < 0)) {
-          showToast(`Sadar ${index + 1}: geli xadka free delivery sax ah ama ka tag madhan.`, 'warning');
-          return;
-        }
-        neighborhoodNames.add(nameKey);
-        neighborhoods.push({ name, fee, freeDeliveryMinimum });
       }
 
       const neighborhoodList = cityRow.querySelector('[data-delivery-neighborhood-list]');
@@ -5785,7 +5816,7 @@
         neighborhoods.map(renderDeliveryNeighborhoodField).join('')
       );
       textarea.value = '';
-      showToast(`${neighborhoods.length} xaafadood ayaa lagu daray ${city}.`, 'success');
+      showToast(`${neighborhoods.length} xaafadood ayaa lagu daray ${city}. Riix Save Settings si loo kaydiyo.`, 'success');
     }
 
     function collectDeliveryZonesFromSettings() {
@@ -5854,7 +5885,7 @@
           </div>
           <div class="field-group" style="margin-top:18px;">
             <label>USD Payment Methods</label>
-            <small style="color:var(--muted);">Hal hab saf kasta ku qor: Magaca | Account/Number | Tilmaamo (ikhtiyaari). Tusaale: Zaad | 0631234567 | Ku qor order ID-ga faahfaahinta. Hababkan waxay u muuqanayaan macaamiisha doorta Dollar.</small>
+            <small style="color:var(--muted);">Adigu ku dar hababka USD: hal hab saf kasta ku qor Magaca | Account/Number | Tilmaamo (ikhtiyaari). Tusaale: Zaad | 0631234567 | Ku qor order ID-ga faahfaahinta. Riix Save Settings si loo kaydiyo.</small>
             <textarea id="settingUsdPaymentMethods" rows="5" maxlength="5000" placeholder="Zaad | 0636896908 | Ku qor order ID-ga faahfaahinta&#10;e-Dahab | 0656896908 | Lacagta ku dir USD">${getUsdPaymentMethods(settings).map(method => escapeIntegrationValue(`${method.name} | ${method.account} | ${method.instructions || ''}`)).join('\n')}</textarea>
           </div>
           <div style="margin-top:18px;"><button class="btn btn-primary" onclick="saveSettings()">Save Settings</button></div>
