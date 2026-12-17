@@ -1292,7 +1292,14 @@
     }
   </style>
   <script>
-    if (window.location.hostname.toLowerCase() === 'dhabar.dojiyestore.com') {
+    const currentHostname = window.location.hostname.toLowerCase();
+    const currentQuery = new URLSearchParams(window.location.search);
+    if (
+      currentHostname === 'dojiyestore.com'
+      && (currentQuery.has('admin') || currentQuery.has('admin=1'))
+    ) {
+      window.location.replace('https://dojiyestore.com/');
+    } else if (currentHostname === 'dhabar.dojiyestore.com') {
       document.documentElement.classList.add('admin-route');
       document.documentElement.classList.add('admin-access-verified');
       const robotsMeta = document.createElement('meta');

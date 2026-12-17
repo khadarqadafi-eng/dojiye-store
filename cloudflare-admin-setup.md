@@ -57,7 +57,20 @@ The public domain must not use `?admin=1`. Admin mode is selected only by the
 `dojiyestore.com/?admin=1`, remove the old bookmark/history entry; that URL is
 no longer an admin route.
 
-## 4. Verify
+## 4. Block the public admin parameter in Cloudflare
+
+In **Rules → Redirect Rules** for the `dojiyestore.com` zone, create an
+edge redirect for:
+
+- If: `http.host eq "dojiyestore.com" and http.request.uri.query contains "admin"`
+- Then: redirect to `https://dojiyestore.com/`
+- Status: `302`
+
+This is the strongest protection for the public hostname. The store code also
+redirects this parameter away as a fallback if Cloudflare has not propagated
+the rule yet.
+
+## 5. Verify
 
 Open `https://dhabar.dojiyestore.com` in a private/incognito window:
 
