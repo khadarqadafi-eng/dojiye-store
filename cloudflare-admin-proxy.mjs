@@ -8,10 +8,6 @@ export default {
       STORE_ORIGIN,
     );
 
-    if (upstreamUrl.pathname === "/" && !upstreamUrl.searchParams.has("admin")) {
-      upstreamUrl.searchParams.set("admin", "1");
-    }
-
     const headers = new Headers(request.headers);
     headers.delete("host");
     headers.delete("cf-access-jwt-assertion");

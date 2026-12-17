@@ -1291,14 +1291,9 @@
     }
   </style>
   <script>
-    if (
-      window.location.hostname.toLowerCase() === 'dhabar.dojiyestore.com'
-      || new URLSearchParams(window.location.search).has('admin')
-    ) {
+    if (window.location.hostname.toLowerCase() === 'dhabar.dojiyestore.com') {
       document.documentElement.classList.add('admin-route');
-      if (window.location.hostname.toLowerCase() === 'dhabar.dojiyestore.com') {
-        document.documentElement.classList.add('admin-access-verified');
-      }
+      document.documentElement.classList.add('admin-access-verified');
       const robotsMeta = document.createElement('meta');
       robotsMeta.name = 'robots';
       robotsMeta.content = 'noindex, nofollow';
@@ -1477,8 +1472,7 @@
       anonKey: 'sb_publishable_n_YzqnUGwIEHSEEPXtKXzQ_gsYjJmwv'
     };
 
-    const isAdminApp = window.location.hostname.toLowerCase() === 'dhabar.dojiyestore.com'
-      || new URLSearchParams(window.location.search).has('admin');
+    const isAdminApp = window.location.hostname.toLowerCase() === 'dhabar.dojiyestore.com';
     const authStorageKey = isAdminApp ? 'dojiye_admin_auth' : 'dojiye_customer_auth';
     if (isAdminApp) localStorage.removeItem(authStorageKey);
     const supabaseLibrary = window.supabase;

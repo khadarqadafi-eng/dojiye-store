@@ -47,9 +47,15 @@ Create a Cloudflare Worker, paste the contents of
 Then add a Worker route for `dhabar.dojiyestore.com/*` in the
 `dojiyestore.com` zone and select that Worker.
 
-The Worker serves the existing site through the subdomain and adds the admin
-mode to its home page. It does not change the public store at
+The Worker serves the existing site through the subdomain. The site detects
+admin mode from the `dhabar.dojiyestore.com` hostname, so it does not add or
+expose an `?admin=1` parameter. It does not change the public store at
 `https://dojiyestore.com`.
+
+The public domain must not use `?admin=1`. Admin mode is selected only by the
+`dhabar.dojiyestore.com` hostname. If bookmarks or browser history contain
+`dojiyestore.com/?admin=1`, remove the old bookmark/history entry; that URL is
+no longer an admin route.
 
 ## 4. Verify
 
