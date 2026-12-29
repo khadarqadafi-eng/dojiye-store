@@ -2829,11 +2829,62 @@
         area: getValue('customerArea'),
         address: getValue('customerAddress'),
         notes: getValue('customerNotes'),
+        latitude: getValue('deliveryLatitude'),
+        longitude: getValue('deliveryLongitude'),
+        locationAccuracy: getValue('deliveryLocationAccuracy'),
         payment: document.getElementById('paymentMethod')?.value || 'Cash on Delivery',
         currency: document.querySelector('input[name="checkoutPaymentCurrency"]:checked')?.value
           || document.querySelector('input[name="cartPaymentCurrency"]:checked')?.value
           || getCheckoutCurrency()
       }));
+    }
+
+    function useCurrentDeliveryLocation() {
+      const status = document.getElementById('deliveryLocationStatus');
+      const button = document.getElementById('useCurrentLocation');
+      if (!navigator.geolocation) {
+        status.textContent = 'This browser does not support location. Please enter the address manually.';
+        status.style.color = '#b91c1c';
+        return;
+      }
+      button.disabled = true;
+      status.textContent = 'Requesting your location...';
+      status.style.color = 'var(--muted)';
+      navigator.geolocation.getCurrentPosition(
+        position => {
+          const latitude = Number(position.coords.latitude);
+          const longitude = Number(position.coords.longitude);
+          const accuracy = Number(position.coords.accuracy);
+          if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+            status.textContent = 'Location could not be read. Please enter the address manually.';
+            status.style.color = '#b91c1c';
+            button.disabled = false;
+            return;
+          }
+          document.getElementById('deliveryLatitude').value = latitude.toFixed(6);
+          document.getElementById('deliveryLongitude').value = longitude.toFixed(6);
+          document.getElementById('deliveryLocationAccuracy').value = Number.isFinite(accuracy)
+            ? Math.round(accuracy).toString()
+            : '';
+          const mapUrl = `https://www.google.com/maps?q=${encodeURIComponent(`${latitude.toFixed(6)},${longitude.toFixed(6)}`)}`;
+          status.innerHTML = `Location captured. <a href="${escapeIntegrationValue(mapUrl)}" target="_blank" rel="noopener noreferrer">Open on map</a>`;
+          status.style.color = '#047857';
+          button.disabled = false;
+          button.innerHTML = '<i class="fa-solid fa-location-dot"></i> Update My Current Location';
+          saveCheckoutDraft();
+        },
+        error => {
+          const messages = {
+            1: 'Location permission was denied. Enable location for this site or enter the address manually.',
+            2: 'Your location is unavailable. Please enter the address manually.',
+            3: 'Location request timed out. Try again or enter the address manually.'
+          };
+          status.textContent = messages[error.code] || 'Location could not be captured.';
+          status.style.color = '#b91c1c';
+          button.disabled = false;
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+      );
     }
 
     function renderCheckoutPage() {
@@ -2906,6 +2957,18 @@
                     <label>Xaafad / Neighborhood</label>
                     ${areaField}
                   </div>
+                  <div class="field-group" style="grid-column:1/-1;">
+                    <label>Delivery Location</label>
+                    <button type="button" id="useCurrentLocation" class="btn btn-light">
+                      <i class="fa-solid fa-location-crosshairs"></i> Use My Current Location
+                    </button>
+                    <input type="hidden" id="deliveryLatitude" value="${escapeIntegrationValue(checkoutDraft.latitude || '')}" />
+                    <input type="hidden" id="deliveryLongitude" value="${escapeIntegrationValue(checkoutDraft.longitude || '')}" />
+                    <input type="hidden" id="deliveryLocationAccuracy" value="${escapeIntegrationValue(checkoutDraft.locationAccuracy || '')}" />
+                    <div id="deliveryLocationStatus" style="margin-top:8px;color:var(--muted);font-size:13px;">
+                      Location is optional. It helps the driver find the delivery address.
+                    </div>
+                  </div>
                   ${renderPaymentCurrencyChoice(paymentCurrency, 'checkout')}
                   <div class="field-group">
                     <label>Payment Method</label>
@@ -2959,6 +3022,13 @@
       };
       paymentSelect.addEventListener('change', updatePaymentInstructions);
       updatePaymentInstructions();
+      document.getElementById('useCurrentLocation')?.addEventListener('click', useCurrentDeliveryLocation);
+      if (checkoutDraft.latitude && checkoutDraft.longitude) {
+        const status = document.getElementById('deliveryLocationStatus');
+        const mapUrl = `https://www.google.com/maps?q=${encodeURIComponent(`${checkoutDraft.latitude},${checkoutDraft.longitude}`)}`;
+        status.innerHTML = `Saved location. <a href="${escapeIntegrationValue(mapUrl)}" target="_blank" rel="noopener noreferrer">Open on map</a>`;
+        status.style.color = '#047857';
+      }
       const updateCheckoutTotals = () => {
         const city = document.getElementById('customerCity').value;
         const area = document.getElementById('customerArea').value;
@@ -3027,6 +3097,12 @@
       const city = document.getElementById('customerCity').value.trim();
       const area = document.getElementById('customerArea').value.trim();
       const address = document.getElementById('customerAddress').value.trim();
+      const latitude = Number(document.getElementById('deliveryLatitude')?.value);
+      const longitude = Number(document.getElementById('deliveryLongitude')?.value);
+      const locationAccuracy = Number(document.getElementById('deliveryLocationAccuracy')?.value);
+      const hasDeliveryLocation = Number.isFinite(latitude) && Number.isFinite(longitude)
+        && latitude >= -90 && latitude <= 90
+        && longitude >= -180 && longitude <= 180;
       const paymentMethod = document.getElementById('paymentMethod').value;
       const paymentCurrency = getCheckoutCurrency();
       saveCheckoutDraft();
@@ -3077,6 +3153,13 @@
         area,
         address,
         notes: document.getElementById('customerNotes').value.trim(),
+        deliveryLatitude: hasDeliveryLocation ? latitude : null,
+        deliveryLongitude: hasDeliveryLocation ? longitude : null,
+        deliveryLocationAccuracy: hasDeliveryLocation && Number.isFinite(locationAccuracy) ? locationAccuracy : null,
+        deliveryLocationSource: hasDeliveryLocation ? 'Customer GPS' : null,
+        deliveryLocationMapUrl: hasDeliveryLocation
+          ? `https://www.google.com/maps?q=${encodeURIComponent(`${latitude.toFixed(6)},${longitude.toFixed(6)}`)}`
+          : null,
         payment: paymentMethod,
         paymentCurrency,
         paymentAmount,
@@ -4455,6 +4538,7 @@
           <div class="field-group"><label>Payment Status</label><input value="${escapeIntegrationValue(order.paymentStatus || 'Pending manual confirmation')}" readonly /></div>
           <div class="field-group"><label>Order Status</label><input value="${escapeIntegrationValue(order.status || 'Pending')}" readonly /></div>
           <div class="field-group" style="grid-column:1/-1;"><label>Address</label><input value="${escapeIntegrationValue(order.address || '')}" readonly /></div>
+          ${order.deliveryLocationMapUrl ? `<div class="field-group" style="grid-column:1/-1;"><label>GPS Location</label><div><a href="${escapeIntegrationValue(order.deliveryLocationMapUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-light">Open Customer Location on Map</a>${order.deliveryLocationAccuracy ? `<small style="display:block;margin-top:6px;color:var(--muted);">Estimated accuracy: ${escapeIntegrationValue(order.deliveryLocationAccuracy)} meters</small>` : ''}</div></div>` : ''}
           <div class="field-group"><label>Subtotal</label><input value="${formatMoney(order.subtotal || order.amount)}" readonly /></div>
           <div class="field-group"><label>Delivery</label><input value="${formatMoney(order.delivery || 0)}" readonly /></div>
           <div class="field-group"><label>Tax</label><input value="${formatMoney(order.tax || 0)}" readonly /></div>
